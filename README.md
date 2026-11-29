@@ -4,6 +4,8 @@ A review console for **Sumo Logic Cloud SIEM** Insights. It shows the analysis S
 
 SOC Buddy is the lighter alternative to [soc-agent-vercel](https://github.com/manjeeramudda/soc-agent-vercel). That project's agent re-investigates every Insight: a durable workflow, about 7 model calls, Sumo searches and Lambda lookups. While building it, we found that Sumo's own **AI SOC Analyst** already triages each Insight, with a verdict, a recommended severity, and key evidence with root cause. SOC Buddy reads that triage instead of repeating it.
 
+**Architecture:** see [docs/architecture.md](docs/architecture.md) for the system diagram and the request flows.
+
 ## What it does
 
 | | Source | Model calls |
