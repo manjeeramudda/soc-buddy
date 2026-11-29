@@ -1,5 +1,52 @@
 /** Small shared UI pieces, in the style of soc-agent-vercel's design option A. */
+import { useId } from "react";
+import { decode } from "@/lib/glossary";
 import type { Verdict } from "@/lib/sumo";
+
+/**
+ * Text with security jargon underlined. Hover or focus a term for a one-line
+ * meaning from lib/glossary.ts (no model call).
+ */
+export function Decode({ text }: { text: string }) {
+  return (
+    <>
+      {decode(text).map((s, n) => (s.meaning ? <Term key={n} term={s.text} meaning={s.meaning} /> : s.text))}
+    </>
+  );
+}
+
+/** True when a keystroke is going into a text field, so shortcuts stay out of the way. */
+export function isTyping(e: KeyboardEvent) {
+  const t = e.target;
+  return (
+    e.metaKey ||
+    e.ctrlKey ||
+    e.altKey ||
+    (t instanceof Element && !!t.closest("input, textarea, select, [contenteditable='true']"))
+  );
+}
+
+export function Term({ term, meaning }: { term: string; meaning: string }) {
+  const id = useId();
+  return (
+    <span className="group relative inline">
+      <button
+        type="button"
+        aria-describedby={id}
+        className="cursor-help underline decoration-zinc-500 decoration-dotted underline-offset-[3px] hover:decoration-sky-400 focus:decoration-sky-400 focus:outline-none"
+      >
+        {term}
+      </button>
+      <span
+        role="tooltip"
+        id={id}
+        className="pointer-events-none invisible absolute bottom-full left-0 z-20 mb-1.5 w-64 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-normal normal-case leading-snug tracking-normal text-zinc-200 opacity-0 shadow-lg transition-opacity group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100"
+      >
+        {meaning}
+      </span>
+    </span>
+  );
+}
 
 export const SEVERITY: Record<string, string> = {
   CRITICAL: "bg-red-500/15 text-red-300 ring-red-500/40",
