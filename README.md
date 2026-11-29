@@ -1,36 +1,70 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SOC Buddy
 
-## Getting Started
+A review console for **Sumo Logic Cloud SIEM** Insights. It shows the analysis Sumo already did and doesn't investigate again.
 
-First, run the development server:
+SOC Buddy is the lighter alternative to [soc-agent-vercel](https://github.com/manjeeramudda/soc-agent-vercel). That project's agent re-investigates every Insight: a durable workflow, about 7 model calls, Sumo searches and Lambda lookups. While building it, we found that Sumo's own **AI SOC Analyst** already triages each Insight, with a verdict, a recommended severity, and key evidence with root cause. SOC Buddy reads that triage instead of repeating it.
+
+## What it does
+
+| | Source | Model calls |
+|---|---|---|
+| Queue of Insights, KPI tiles, distributions | Sumo Cloud SIEM API | 0 |
+| **Sumo AI verdict**, recommended severity, key evidence, root cause | `GET /api/sec/v1/insights/{id}/triage` | 0 |
+| Signals timeline and MITRE tags | `GET /api/sec/v1/insights/{id}` | 0 |
+| **Company context**: User, Asset, Changes, Intel (one button per lookup) | `soc-enrichment` Lambda (AWS) | 0 |
+| **Plain-English explanation** (2–3 sentences, adds no facts) | Rewrites Sumo's triage | **1 per Insight**, cached |
+| **Comment** on the Insight | `POST /api/sec/v1/insights/{id}/comments` | 0 |
+| **Containment**: isolate host / disable user / revoke app grant | `soc-response` Lambda, then an audit comment in Sumo | 0 |
+| **Open in Sumo** | Deep link to the Insight | 0 |
+
+**Design decisions:**
+- **No re-investigation.** The only model call rewrites Sumo's conclusions in plain words. It gets no tools and makes no decisions. It's cached per Sumo triage, so opening an Insight again costs nothing, and two opens at the same moment share one call. If the model is down, SOC Buddy shows Sumo's own summary instead.
+- **Containment is a fixed mapping, not a model choice.**
+  - A host entity gets **Isolate host**. A user entity gets **Disable user** and **Revoke app grant**; for the app grant, the analyst types the app name.
+  - Buttons appear only when Sumo's verdict is MALICIOUS or SUSPICIOUS.
+  - The server checks this again, so the UI can't be bypassed.
+  - Each action uses an idempotency key per Insight, action and target. Clicking twice returns the original action and doesn't act again.
+- **Comments are the only change SOC Buddy makes to an Insight.** It never changes status or assignee. Every containment action also writes an audit comment.
+- **No Workflow SDK.** Every action is a single request and response, so there's nothing to make durable.
+
+## SOC Buddy vs. the re-investigating agent
+
+| | soc-agent-vercel (agent) | SOC Buddy |
+|---|---|---|
+| Who does the analysis | The agent: Sumo searches + Lambda + model reasoning | Sumo's AI SOC Analyst (already done) |
+| Model calls per alert | ~7, plus tool calls | 1 (plain-English rewrite), cached |
+| Time to first useful view | 20–60 s per run on a cloud model | under 1 s for Sumo's verdict; the rewrite follows (~12–20 s on local Llama) |
+| Moving parts | Durable workflow, hooks, streaming | Route handlers |
+| What it adds beyond Sumo | Its own verdict, company context, gated containment | Company context, gated containment, plain English |
+
+## Run it locally
+
+Requires Node 22+ and access to the Sumo trial org and the AWS account where `soc-enrichment` and `soc-response` are deployed (see soc-agent-vercel's `aws/template.yaml`).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local   # then fill in the values
+npm run dev                  # http://localhost:3002
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+It runs on port **3002**, so it can sit alongside soc-agent-vercel on port 3100. Port 3001 was already taken on the dev machine.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### The plain-English model
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+`EXPLAIN_PROVIDER` picks the model:
 
-## Learn More
+- `local` (default): [Ollama](https://ollama.com) on this machine, e.g. `LOCAL_MODEL_ID=llama3.1:8b`. Used for building and testing.
+- `bedrock`: Claude on Amazon Bedrock through the same AWS profile. Set `BEDROCK_MODEL_ID` to a model your account has access to (request it in the Bedrock console under Model access, us-east-1).
 
-To learn more about Next.js, take a look at the following resources:
+To switch to Bedrock, set those two values and restart. The Bedrock path is written but not yet tested, because the account doesn't have Claude access yet.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Code map
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- `lib/sumo.ts`: Cloud SIEM adapter (Insights, triage, comments, Sumo link).
+- `lib/aws.ts`: Lambda adapter (default AWS credential chain).
+- `lib/explain.ts`: the single model call, with cache, in-flight dedupe and fallback.
+- `lib/actions.ts`: containment mapping, shared by the UI and the server.
+- `app/api/**`: thin route handlers. Secrets stay on the server.
+- `app/queue.tsx`, `app/flyout.tsx`: the console, in the style of soc-agent-vercel's design option A.
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+All data in the Sumo org and the Lambdas is fictional demo data.
