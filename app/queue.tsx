@@ -10,7 +10,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { InsightRow, Verdict } from "@/lib/sumo";
 import { Flyout } from "./flyout";
-import { ago, Logo, verdictLabel } from "./ui";
+import { ago, isTyping, Logo, verdictLabel } from "./ui";
+
+const SHORTCUTS: [string, string][] = [
+  ["j / k", "next / previous insight (also while one is open)"],
+  ["Enter or o", "open the highlighted insight"],
+  ["e", "expand or collapse Sumo's evidence"],
+  ["c", "jump to the comment box"],
+  ["Esc", "close the insight"],
+  ["1 / 2 / 3", "Awaiting review / Reviewed / All"],
+  ["r", "refresh from Sumo"],
+  ["?", "show or hide these shortcuts"],
+];
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
 const rank = (s: string) => SEVERITY_RANK[s] ?? 0;
@@ -79,6 +90,40 @@ export default function Queue() {
   const triaged = verdictCounts.reduce((s, x) => s + x.n, 0);
   const open = insights.find((i) => i.id === openId) ?? null;
 
+  // Keyboard triage. The highlighted row is `cursor`; with an Insight open,
+  // j/k step straight to the next or previous one.
+  const [cursor, setCursor] = useState(-1);
+  const [showKeys, setShowKeys] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e)) return;
+      const step = e.key === "j" ? 1 : e.key === "k" ? -1 : 0;
+      if (step && rows.length) {
+        e.preventDefault();
+        const from = openId ? rows.findIndex((r) => r.id === openId) : cursor;
+        const next = Math.min(rows.length - 1, Math.max(0, from + step));
+        setCursor(next);
+        if (openId) setOpenId(rows[next].id);
+        document.querySelector(`[data-row="${next}"]`)?.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      if (openId) return; // the flyout handles its own keys
+      if ((e.key === "Enter" || e.key === "o") && rows[cursor]) {
+        e.preventDefault();
+        setOpenId(rows[cursor].id);
+      } else if (e.key === "1" || e.key === "2" || e.key === "3") {
+        setFilter(FILTERS[Number(e.key) - 1]);
+        setCursor(-1);
+      } else if (e.key === "r") {
+        load();
+      } else if (e.key === "?") {
+        setShowKeys((s) => !s);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [rows, openId, cursor, load]);
+
   return (
     <div className="min-h-screen bg-zinc-950 text-sm text-zinc-100">
       <div className="mx-auto max-w-6xl px-6 md:px-8">
@@ -97,6 +142,15 @@ export default function Queue() {
               <span>Updated {new Date(loadedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
             )}
             <button
+              onClick={() => setShowKeys((s) => !s)}
+              aria-expanded={showKeys}
+              aria-controls="shortcuts"
+              title="Keyboard shortcuts (?)"
+              className="inline-flex h-8 items-center rounded-md border border-zinc-800 px-2 font-mono text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+            >
+              ?
+            </button>
+            <button
               onClick={load}
               aria-label="Refresh"
               title="Refresh"
@@ -109,6 +163,19 @@ export default function Queue() {
             </button>
           </div>
         </header>
+
+        {showKeys && (
+          <section id="shortcuts" aria-label="Keyboard shortcuts" className="mt-4 rounded-md border border-zinc-800 px-4 py-3">
+            <dl className="grid gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2">
+              {SHORTCUTS.map(([k, what]) => (
+                <div key={k} className="flex gap-3">
+                  <dt className="w-24 shrink-0 font-mono text-zinc-200">{k}</dt>
+                  <dd className="text-zinc-400">{what}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
 
         {error && (
           <div className="mt-6 rounded-md border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-200">
@@ -151,7 +218,10 @@ export default function Queue() {
           {FILTERS.map((f) => (
             <button
               key={f}
-              onClick={() => setFilter(f)}
+              onClick={() => {
+                setFilter(f);
+                setCursor(-1);
+              }}
               aria-current={filter === f ? "page" : undefined}
               className={`-mb-px min-h-11 border-b-2 text-[13px] ${filter === f ? "border-zinc-100 text-zinc-100" : "border-transparent text-zinc-400 hover:text-zinc-200"}`}
             >
@@ -180,14 +250,18 @@ export default function Queue() {
                   </td>
                 </tr>
               )}
-              {rows.map((i) => {
+              {rows.map((i, n) => {
                 const sev = i.recommendedSeverity ?? i.severity;
                 const awaitingReview = i.commentCount === 0;
                 return (
                   <tr
                     key={i.id}
-                    onClick={() => setOpenId(i.id)}
-                    className={`cursor-pointer border-t border-zinc-900 hover:bg-zinc-900/50 ${openId === i.id ? "bg-zinc-900/50" : ""}`}
+                    data-row={n}
+                    onClick={() => {
+                      setCursor(n);
+                      setOpenId(i.id);
+                    }}
+                    className={`cursor-pointer border-t border-zinc-900 hover:bg-zinc-900/50 ${openId === i.id || cursor === n ? "bg-zinc-900/50" : ""} ${cursor === n ? "shadow-[inset_2px_0_0_#38bdf8]" : ""}`}
                   >
                     <td className="py-4 pr-4">
                       <div className="flex items-center gap-2.5">

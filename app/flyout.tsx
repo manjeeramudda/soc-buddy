@@ -14,7 +14,8 @@ import type { ContainmentOption } from "@/lib/actions";
 import type { Explanation } from "@/lib/explain";
 import type { Comment, InsightDetail, Triage } from "@/lib/sumo";
 import type { QueueRow } from "./queue";
-import { fmtTime, SectionTitle, SeverityBadge, VERDICT_TONE, VerdictText } from "./ui";
+import { mitreLabel } from "@/lib/glossary";
+import { Decode, fmtTime, isTyping, SectionTitle, SeverityBadge, Term, VERDICT_TONE, VerdictText, verdictLabel } from "./ui";
 
 type Detail = {
   insight: InsightDetail;
@@ -42,11 +43,26 @@ export function Flyout({ row, onClose, onChanged }: { row: QueueRow; onClose: ()
   }, [row.id]);
   useEffect(load, [load]);
 
+  const [explanation, setExplanation] = useState<Explanation | null>(null);
+
+  // Esc closes; c jumps to the comment box. (j/k between Insights lives in
+  // the queue; e for evidence lives in SumoVerdict.)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") return onClose();
+      if (isTyping(e)) return;
+      if (e.key === "c") {
+        const box = document.getElementById(`comment-${row.id}`);
+        if (box) {
+          e.preventDefault();
+          box.scrollIntoView({ block: "center", behavior: "smooth" });
+          box.focus({ preventScroll: true });
+        }
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, row.id]);
 
   // DECISION: show the comment Sumo returned instead of re-reading the
   // list. Sumo's comment list lags a write by a moment, so an immediate
@@ -92,7 +108,7 @@ export function Flyout({ row, onClose, onChanged }: { row: QueueRow; onClose: ()
           {!detail && !error && <p className="text-zinc-500">Loading from Sumo…</p>}
           {detail && (
             <>
-              <PlainEnglish id={row.id} />
+              <PlainEnglish id={row.id} onLoaded={setExplanation} />
               <SumoVerdict triage={detail.triage} />
               <Timeline signals={detail.insight.signals} mitre={detail.insight.mitre} />
               <CompanyContext insight={detail.insight} />
@@ -101,7 +117,7 @@ export function Flyout({ row, onClose, onChanged }: { row: QueueRow; onClose: ()
           )}
         </div>
 
-        {detail && <Footer id={row.id} detail={detail} onContained={addLocal} />}
+        {detail && <Footer row={row} detail={detail} explanation={explanation} onContained={addLocal} />}
       </aside>
     </div>
   );
@@ -109,7 +125,13 @@ export function Flyout({ row, onClose, onChanged }: { row: QueueRow; onClose: ()
 
 // ── 1. Plain English ────────────────────────────────────────────────────────
 
-function PlainEnglish({ id }: { id: string }) {
+const SECTION_LABEL = [
+  ["what", "What happened"],
+  ["why", "Why it matters"],
+  ["next", "What to do next"],
+] as const;
+
+function PlainEnglish({ id, onLoaded }: { id: string; onLoaded: (e: Explanation) => void }) {
   const [exp, setExp] = useState<Explanation | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -121,11 +143,12 @@ function PlainEnglish({ id }: { id: string }) {
         .then((e) => {
           setExp(e);
           setError(null);
+          onLoaded(e);
         })
         .catch((e: Error) => setError(e.message))
         .finally(() => setBusy(false));
     },
-    [id],
+    [id, onLoaded],
   );
   useEffect(() => run(false), [run]);
 
@@ -148,7 +171,22 @@ function PlainEnglish({ id }: { id: string }) {
       {error && <p className="mt-2 text-red-300">{error}</p>}
       {exp && (
         <>
-          <p className={`mt-2 leading-relaxed text-zinc-100 ${busy ? "opacity-50" : ""}`}>{exp.text}</p>
+          {exp.sections ? (
+            <dl className={`mt-3 space-y-2.5 ${busy ? "opacity-50" : ""}`}>
+              {SECTION_LABEL.map(([k, label]) => (
+                <div key={k}>
+                  <dt className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">{label}</dt>
+                  <dd className="mt-0.5 leading-relaxed text-zinc-100">
+                    <Decode text={exp.sections![k]} />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className={`mt-2 leading-relaxed text-zinc-100 ${busy ? "opacity-50" : ""}`}>
+              <Decode text={exp.text} />
+            </p>
+          )}
           <p className="mt-2 text-[11px] text-zinc-500">
             {exp.source === "model" ? (
               <>
@@ -171,6 +209,16 @@ function SumoVerdict({ triage }: { triage: Triage | null }) {
   // Sumo's evidence is long; the plain-English card above is the short read.
   // Titles stay visible, details open on demand.
   const [open, setOpen] = useState<Set<number>>(() => new Set());
+  const count = triage?.keyEvidence.length ?? 0;
+  // e toggles Expand all / Collapse all.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "e" || isTyping(e) || !count) return;
+      setOpen((prev) => (prev.size === count ? new Set() : new Set(Array.from({ length: count }, (_, n) => n))));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [count]);
   if (!triage) {
     return (
       <section>
@@ -234,13 +282,15 @@ function SumoVerdict({ triage }: { triage: Triage | null }) {
               </button>
               {isOpen && (
                 <div id={panelId} className="px-3 pb-3 pl-9">
-                  <p className="text-zinc-400">{stripTicks(e.reasoning)}</p>
+                  <p className="text-zinc-400">
+                    <Decode text={stripTicks(e.reasoning)} />
+                  </p>
                   {e.signals.map((s, k) => (
                     <div key={k} className="mt-2 border-l border-zinc-800 pl-3 text-xs">
                       <span className={VERDICT_TONE[s.verdict] ?? "text-zinc-400"}>{s.title}</span>
                       <div className="mt-0.5 text-zinc-400">
                         <span className="text-zinc-500">Root cause: </span>
-                        {stripTicks(s.rootCause)}
+                        <Decode text={stripTicks(s.rootCause)} />
                       </div>
                     </div>
                   ))}
@@ -270,17 +320,24 @@ function Timeline({ signals, mitre }: { signals: InsightDetail["signals"]; mitre
               {fmtTime(s.time)} · {s.stage} · severity {s.severity}
             </div>
             <div className="text-zinc-200">{s.name}</div>
-            {s.summary && <div className="mt-0.5 text-xs text-zinc-400">{stripTicks(s.summary)}</div>}
+            {s.summary && (
+              <div className="mt-0.5 text-xs text-zinc-400">
+                <Decode text={stripTicks(s.summary)} />
+              </div>
+            )}
           </li>
         ))}
       </ol>
       {mitre.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {mitre.map((m) => (
-            <span key={m} className="rounded bg-zinc-800 px-2 py-1 font-mono text-xs text-zinc-300">
-              {m}
-            </span>
-          ))}
+          {mitre.map((m) => {
+            const { label, meaning } = mitreLabel(m);
+            return (
+              <span key={m} className="rounded bg-zinc-800 px-2 py-1 font-mono text-xs text-zinc-300">
+                <Term term={label} meaning={meaning} />
+              </span>
+            );
+          })}
         </div>
       )}
     </section>
@@ -464,7 +521,68 @@ type ContainResult = {
   commentError?: string;
 };
 
-function Footer({ id, detail, onContained }: { id: string; detail: Detail; onContained: (c: Comment | null) => void }) {
+/**
+ * A plain-text summary to paste into Slack, a ticket or a shift handoff.
+ * Built from what's already on screen; no model call.
+ */
+function handoffNote(row: QueueRow, detail: Detail, exp: Explanation | null) {
+  const t = detail.triage;
+  const sev = t?.recommendedSeverity && t.recommendedSeverity !== row.severity
+    ? `${t.recommendedSeverity} (Sumo AI, was ${row.severity})`
+    : row.severity;
+  const actions = detail.comments.filter((c) => c.body.startsWith("[SOC Buddy]")).map((c) => c.body.split("\n")[0]);
+  const s = exp?.sections;
+  return [
+    `*${row.readableId} · ${row.name}*`,
+    `Entity: ${row.entity.value} (${row.entity.type})`,
+    `Sumo AI verdict: ${verdictLabel(t?.verdict ?? null)} · severity ${sev}${row.confidence !== null ? ` · confidence ${Math.round(row.confidence * 100)}%` : ""}`,
+    "",
+    ...(s
+      ? [`What happened: ${s.what}`, `Why it matters: ${s.why}`, `Next: ${s.next}`]
+      : exp
+        ? [`Summary: ${exp.text}`]
+        : []),
+    ...(t?.keyEvidence.length
+      ? ["", "Key evidence:", ...t.keyEvidence.slice(0, 3).map((e) => `- ${stripTicks(e.title)}`)]
+      : []),
+    ...(actions.length ? ["", "Actions taken:", ...actions.map((a) => `- ${a}`)] : []),
+    "",
+    `Open in Sumo: ${detail.sumoUrl}`,
+  ].join("\n");
+}
+
+function CopyHandoff({ text }: { text: () => string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const copy = () => {
+    navigator.clipboard
+      .writeText(text())
+      .then(() => setState("copied"))
+      .catch(() => setState("failed"))
+      .finally(() => setTimeout(() => setState("idle"), 2000));
+  };
+  return (
+    <button
+      onClick={copy}
+      className="rounded border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-zinc-500"
+      title="Copy a summary for Slack, a ticket or the shift handoff"
+    >
+      {state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : "Copy handoff note"}
+    </button>
+  );
+}
+
+function Footer({
+  row,
+  detail,
+  explanation,
+  onContained,
+}: {
+  row: QueueRow;
+  detail: Detail;
+  explanation: Explanation | null;
+  onContained: (c: Comment | null) => void;
+}) {
+  const id = row.id;
   const [pending, setPending] = useState<ContainmentOption | null>(null);
   const [target, setTarget] = useState("");
   const [busy, setBusy] = useState(false);
@@ -557,11 +675,13 @@ function Footer({ id, detail, onContained }: { id: string; detail: Detail; onCon
             No containment offered: Sumo&apos;s verdict is <VerdictText v={detail.triage?.verdict ?? null} />.
           </span>
         )}
+        <span className="ml-auto" />
+        <CopyHandoff text={() => handoffNote(row, detail, explanation)} />
         <a
           href={detail.sumoUrl}
           target="_blank"
           rel="noreferrer"
-          className="ml-auto rounded border border-zinc-700 px-3 py-1.5 text-sm hover:border-zinc-500"
+          className="rounded border border-zinc-700 px-3 py-1.5 text-sm hover:border-zinc-500"
         >
           Open in Sumo ↗
         </a>
