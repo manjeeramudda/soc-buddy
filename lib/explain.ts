@@ -1,6 +1,7 @@
 /**
- * The one model call in SOC Buddy: rewrite Sumo's triage as 2-3 plain
- * sentences. The model gets only what Sumo already concluded and is told not
+ * The one model call in SOC Buddy: rewrite Sumo's triage as three plain
+ * lines (what happened, why, what to do next). The model gets only what Sumo
+ * already concluded, plus the next steps SOC Buddy allows, and is told not
  * to add facts. It doesn't investigate, call tools, or decide anything.
  *
  * DECISION: cached per Sumo triage (triage ID + verdict), so each Insight
@@ -18,8 +19,12 @@ import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
 import { generateText } from "ai";
 import type { InsightDetail, Triage } from "./sumo";
 
+export type Sections = { what: string; why: string; next: string };
+
 export type Explanation = {
   text: string;
+  /** The three labelled lines, or null when the model didn't follow the format (show `text`). */
+  sections: Sections | null;
   /** "model" when rewritten; "sumo" when falling back to Sumo's own summary. */
   source: "model" | "sumo";
   model: string;
@@ -63,14 +68,17 @@ function model() {
   return { model: local.chatModel(id), name: `local ${id}` };
 }
 
-const SYSTEM = `You explain security alerts to SOC analysts in plain English.
-Use ONLY the facts provided. Do not add facts, guesses, or advice that is not supported by them.
-Write 2 or 3 short sentences, no markdown, no lists, no preamble:
-1. What happened, naming the user or host.
-2. Why Sumo Logic's analysis reached its verdict.
-3. (Only if the facts support it) what makes this urgent or not.`;
+// DECISION: three prefixed lines rather than JSON. Small local models follow
+// this more reliably, and it works the same on Bedrock. NEXT may only choose
+// from the options SOC Buddy passes in, so the model never invents an action.
+const SYSTEM = `You explain security alerts to junior SOC analysts in plain English. Avoid jargon; if a technical term is unavoidable, say what it means in a few words.
+Use ONLY the facts provided. Do not add facts or guesses.
+Reply with exactly three lines and nothing else, no markdown:
+WHAT: one sentence on what happened, naming the user or host.
+WHY: one sentence on why Sumo Logic's analysis reached its verdict and why it matters.
+NEXT: one sentence recommending what the analyst should do, choosing ONLY from the "Options for next steps" given. Never suggest anything else.`;
 
-function facts(i: InsightDetail, t: Triage | null) {
+function facts(i: InsightDetail, t: Triage | null, options: string[]) {
   const lines = [
     `Insight: ${i.readableId} "${i.name}", severity ${i.severity}, entity ${i.entity.type} ${i.entity.value}.`,
     i.summary && `Sumo summary: ${i.summary}`,
@@ -80,23 +88,42 @@ function facts(i: InsightDetail, t: Triage | null) {
       ...e.signals.map((s) => `  Root cause (${s.title}): ${s.rootCause}`),
     ]),
     ...(!t ? i.signals.map((s) => `Signal: ${s.name} (${s.stage}). ${s.summary}`) : []),
+    `Options for next steps: ${options.join("; ")}.`,
   ];
   return lines.filter(Boolean).join("\n");
 }
 
-export async function explainInsight(i: InsightDetail, t: Triage | null, regenerate = false): Promise<Explanation> {
-  const key = `${i.id}:${t?.id ?? "none"}:${t?.verdict ?? "none"}`;
+/** Pulls WHAT/WHY/NEXT out of the reply; null if any is missing. */
+export function parseSections(text: string): Sections | null {
+  const get = (label: string) =>
+    text.match(new RegExp(`^\\s*\\**${label}\\**\\s*:\\s*(.+)$`, "im"))?.[1].replace(/\*+/g, "").trim() ?? "";
+  const s = { what: get("WHAT"), why: get("WHY"), next: get("NEXT") };
+  return s.what && s.why && s.next ? s : null;
+}
+
+/**
+ * @param options what the analyst can do in SOC Buddy for this Insight
+ *   (the allowed containment actions plus always-available steps).
+ */
+export async function explainInsight(
+  i: InsightDetail,
+  t: Triage | null,
+  options: string[],
+  regenerate = false,
+): Promise<Explanation> {
+  // v2: three-line format. Older cached rewrites are ignored.
+  const key = `v2:${i.id}:${t?.id ?? "none"}:${t?.verdict ?? "none"}`;
   const hit = store.cache.get(key);
   if (hit && !regenerate) return { ...hit, cached: true };
   // Two opens at once (or React dev double effects) share one model call.
   const pending = store.inflight.get(key);
   if (pending) return pending;
-  const p = generate(i, t, key).finally(() => store.inflight.delete(key));
+  const p = generate(i, t, options, key).finally(() => store.inflight.delete(key));
   store.inflight.set(key, p);
   return p;
 }
 
-async function generate(i: InsightDetail, t: Triage | null, key: string): Promise<Explanation> {
+async function generate(i: InsightDetail, t: Triage | null, options: string[], key: string): Promise<Explanation> {
   let name = "unknown";
   const started = Date.now();
   try {
@@ -108,18 +135,26 @@ async function generate(i: InsightDetail, t: Triage | null, key: string): Promis
     const { text } = await generateText({
       model: m.model,
       system: SYSTEM,
-      prompt: facts(i, t),
+      prompt: facts(i, t, options),
       temperature: 0.2,
-      maxOutputTokens: 220,
+      maxOutputTokens: 260,
       abortSignal: AbortSignal.timeout(90_000),
     });
-    const out: Explanation = { text: text.trim(), source: "model", model: name, cached: false, ms: Date.now() - started };
+    const out: Explanation = {
+      text: text.trim(),
+      sections: parseSections(text),
+      source: "model",
+      model: name,
+      cached: false,
+      ms: Date.now() - started,
+    };
     store.cache.set(key, out);
     return out;
   } catch (err) {
     // Don't cache failures: the next open retries.
     return {
       text: i.summary || "Sumo has no summary for this Insight.",
+      sections: null,
       source: "sumo",
       model: name,
       cached: false,
