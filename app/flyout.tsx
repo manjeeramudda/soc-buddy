@@ -132,7 +132,7 @@ function PlainEnglish({ id }: { id: string }) {
   return (
     <section className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4">
       <div className="flex items-center justify-between">
-        <SectionTitle>In plain English</SectionTitle>
+        <SectionTitle>SOC Buddy summary</SectionTitle>
         <button
           onClick={() => {
             setBusy(true);
