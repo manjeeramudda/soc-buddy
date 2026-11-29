@@ -61,7 +61,7 @@ flowchart LR
 | Server → Sumo Cloud SIEM API | `GET /insights`, `GET /insights/{id}`, `GET /insights/{id}/triage`, `GET` + `POST /insights/{id}/comments` | Comments only (never status or assignee) |
 | Server → `soc-enrichment` Lambda | `{action: user\|asset\|changes\|intel, value}` | No |
 | Server → `soc-response` Lambda | `{type, target, idempotencyKey, requestedBy, runId, detail}` | Yes, one row per idempotency key |
-| Server → Ollama (Bedrock later) | Sumo's triage text and the allowed next steps in; three lines out (What happened / Why it matters / What to do next) | No |
+| Server → Ollama (Bedrock later) | Sumo's triage text and the allowed next steps in; 2–3 plain sentences out | No |
 
 ## Request flows
 
@@ -97,7 +97,7 @@ sequenceDiagram
       S->>SIEM: Insight + triage
       S->>M: Rewrite Sumo's conclusions, add no facts
       M-->>S: 2-3 sentences
-      S-->>UI: SOC Buddy summary (3 lines)
+      S-->>UI: SOC Buddy summary
     end
   end
 ```

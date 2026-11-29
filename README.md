@@ -14,7 +14,7 @@ SOC Buddy is the lighter alternative to [soc-agent-vercel](https://github.com/ma
 | **Sumo AI verdict**, recommended severity, key evidence, root cause | `GET /api/sec/v1/insights/{id}/triage` | 0 |
 | Signals timeline and MITRE tags | `GET /api/sec/v1/insights/{id}` | 0 |
 | **Company context**: User, Asset, Changes, Intel (one button per lookup) | `soc-enrichment` Lambda (AWS) | 0 |
-| **SOC Buddy summary**: What happened / Why it matters / What to do next (adds no facts) | Rewrites Sumo's triage | **1 per Insight**, cached |
+| **SOC Buddy summary**: 2–3 plain sentences on what happened, why, and one allowed next step (adds no facts) | Rewrites Sumo's triage | **1 per Insight**, cached |
 | **Jargon decoder**: hover or focus an underlined term (OAuth consent, C2, T1114…) for a one-line meaning | Built-in glossary, `lib/glossary.ts` | 0 |
 | **Comment** on the Insight | `POST /api/sec/v1/insights/{id}/comments` | 0 |
 | **Containment**: isolate host / disable user / revoke app grant | `soc-response` Lambda, then an audit comment in Sumo | 0 |
@@ -23,9 +23,9 @@ SOC Buddy is the lighter alternative to [soc-agent-vercel](https://github.com/ma
 | **Keyboard triage**: `j`/`k` move (also between open Insights), `Enter` open, `e` evidence, `c` comment, `Esc` close, `1`–`3` tabs, `r` refresh, `?` help | In the browser | 0 |
 
 **Design decisions:**
-- **Built for a quick read, not a senior analyst's depth.** Sumo's triage is accurate but dense. SOC Buddy turns it into three short lines and explains jargon in place, so an analyst juggling many tools can understand an Insight in seconds.
+- **Built for a quick read, not a senior analyst's depth.** Sumo's triage is accurate but dense. SOC Buddy turns it into a short plain paragraph and explains jargon in place, so an analyst juggling many tools can understand an Insight in seconds.
 - **No re-investigation.** The only model call rewrites Sumo's conclusions in plain words. It gets no tools and makes no decisions. It's cached per Sumo triage, so opening an Insight again costs nothing, and two opens at the same moment share one call. If the model is down, SOC Buddy shows Sumo's own summary instead.
-- **"What to do next" can only pick from what SOC Buddy offers.** The server passes in the allowed containment actions (from `lib/actions.ts`) plus "check company context" and "add a comment"; the model is told to choose only from those. It never invents a step.
+- **Any next step in the summary can only come from what SOC Buddy offers.** The server passes in the allowed containment actions (from `lib/actions.ts`) plus "check company context" and "add a comment"; the model is told to choose only from those. It never invents a step.
 - **The jargon decoder uses no model.** It's a fixed glossary of security terms plus MITRE ATT&CK tactic and technique names, so the meanings are the same every time.
 - **Containment is a fixed mapping, not a model choice.**
   - A host entity gets **Isolate host**. A user entity gets **Disable user** and **Revoke app grant**; for the app grant, the analyst types the app name.

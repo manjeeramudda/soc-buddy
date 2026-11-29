@@ -125,12 +125,6 @@ export function Flyout({ row, onClose, onChanged }: { row: QueueRow; onClose: ()
 
 // ── 1. Plain English ────────────────────────────────────────────────────────
 
-const SECTION_LABEL = [
-  ["what", "What happened"],
-  ["why", "Why it matters"],
-  ["next", "What to do next"],
-] as const;
-
 function PlainEnglish({ id, onLoaded }: { id: string; onLoaded: (e: Explanation) => void }) {
   const [exp, setExp] = useState<Explanation | null>(null);
   const [busy, setBusy] = useState(true);
@@ -171,22 +165,9 @@ function PlainEnglish({ id, onLoaded }: { id: string; onLoaded: (e: Explanation)
       {error && <p className="mt-2 text-red-300">{error}</p>}
       {exp && (
         <>
-          {exp.sections ? (
-            <dl className={`mt-3 space-y-2.5 ${busy ? "opacity-50" : ""}`}>
-              {SECTION_LABEL.map(([k, label]) => (
-                <div key={k}>
-                  <dt className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">{label}</dt>
-                  <dd className="mt-0.5 leading-relaxed text-zinc-100">
-                    <Decode text={exp.sections![k]} />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className={`mt-2 leading-relaxed text-zinc-100 ${busy ? "opacity-50" : ""}`}>
-              <Decode text={exp.text} />
-            </p>
-          )}
+          <p className={`mt-2 leading-relaxed text-zinc-100 ${busy ? "opacity-50" : ""}`}>
+            <Decode text={exp.text} />
+          </p>
           <p className="mt-2 text-[11px] text-zinc-500">
             {exp.source === "model" ? (
               <>
@@ -531,17 +512,12 @@ function handoffNote(row: QueueRow, detail: Detail, exp: Explanation | null) {
     ? `${t.recommendedSeverity} (Sumo AI, was ${row.severity})`
     : row.severity;
   const actions = detail.comments.filter((c) => c.body.startsWith("[SOC Buddy]")).map((c) => c.body.split("\n")[0]);
-  const s = exp?.sections;
   return [
     `*${row.readableId} · ${row.name}*`,
     `Entity: ${row.entity.value} (${row.entity.type})`,
     `Sumo AI verdict: ${verdictLabel(t?.verdict ?? null)} · severity ${sev}${row.confidence !== null ? ` · confidence ${Math.round(row.confidence * 100)}%` : ""}`,
     "",
-    ...(s
-      ? [`What happened: ${s.what}`, `Why it matters: ${s.why}`, `Next: ${s.next}`]
-      : exp
-        ? [`Summary: ${exp.text}`]
-        : []),
+    ...(exp ? [`Summary: ${exp.text}`] : []),
     ...(t?.keyEvidence.length
       ? ["", "Key evidence:", ...t.keyEvidence.slice(0, 3).map((e) => `- ${stripTicks(e.title)}`)]
       : []),
