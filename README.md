@@ -10,7 +10,7 @@ SOC Buddy is the lighter alternative to [soc-agent-vercel](https://github.com/ma
 
 | | Source | Model calls |
 |---|---|---|
-| Queue of Insights, KPI tiles, distributions | Sumo Cloud SIEM API | 0 |
+| Queue of Insights, awaiting-review count, verdict bar | Sumo Cloud SIEM API | 0 |
 | **Sumo AI verdict**, recommended severity, key evidence, root cause | `GET /api/sec/v1/insights/{id}/triage` | 0 |
 | Signals timeline and MITRE tags | `GET /api/sec/v1/insights/{id}` | 0 |
 | **Company context**: User, Asset, Changes, Intel (one button per lookup) | `soc-enrichment` Lambda (AWS) | 0 |
@@ -67,6 +67,6 @@ To switch to Bedrock, set those two values and restart. The Bedrock path is writ
 - `lib/explain.ts`: the single model call, with cache, in-flight dedupe and fallback.
 - `lib/actions.ts`: containment mapping, shared by the UI and the server.
 - `app/api/**`: thin route handlers. Secrets stay on the server.
-- `app/queue.tsx`, `app/flyout.tsx`: the console, in the style of soc-agent-vercel's design option A.
+- `app/queue.tsx`, `app/flyout.tsx`: the console: a minimal take on soc-agent-vercel's design option A.
 
 All data in the Sumo org and the Lambdas is fictional demo data.

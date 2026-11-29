@@ -3,28 +3,44 @@
 /**
  * SOC Buddy home: Sumo's Insights with Sumo's own AI verdicts.
  *
- * Layout follows soc-agent-vercel's option A (Elastic alerts page + Sumo
- * Cloud SIEM HUD): metrics, distributions, a queue, details in a flyout.
+ * Minimal layout: one headline number (what's awaiting review), one verdict
+ * bar, then the queue. Colour is reserved for risk; everything else is grey.
  * Every number here comes from Sumo; SOC Buddy computes nothing.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { InsightRow, Verdict } from "@/lib/sumo";
 import { Flyout } from "./flyout";
-import { ago, SeverityBadge, VerdictText, verdictLabel } from "./ui";
+import { ago, verdictLabel } from "./ui";
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
 const rank = (s: string) => SEVERITY_RANK[s] ?? 0;
 
+const SEVERITY_TEXT: Record<string, string> = {
+  CRITICAL: "text-red-400",
+  HIGH: "text-orange-300",
+  MEDIUM: "text-amber-200",
+  LOW: "text-zinc-300",
+};
+
+const VERDICTS = [
+  { v: "MALICIOUS", bar: "bg-red-400", text: "text-red-400" },
+  { v: "SUSPICIOUS", bar: "bg-orange-300", text: "text-orange-300" },
+  { v: "BENIGN", bar: "bg-emerald-400", text: "text-emerald-400" },
+  { v: "INCONCLUSIVE", bar: "bg-zinc-500", text: "text-zinc-300" },
+] as const;
+
 export type QueueRow = InsightRow & { verdict: Verdict | null; recommendedSeverity: string | null; commentCount: number };
 type QueueData = { insights: QueueRow[]; modelCallsToday: number };
 
-const FILTERS = ["All", "Awaiting review", "Reviewed"] as const;
+const FILTERS = ["Awaiting review", "Reviewed", "All"] as const;
 type Filter = (typeof FILTERS)[number];
+
+const matches = (f: Filter, i: QueueRow) => f === "All" || (f === "Reviewed" ? i.commentCount > 0 : i.commentCount === 0);
 
 export default function Queue() {
   const [data, setData] = useState<QueueData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>("All");
+  const [filter, setFilter] = useState<Filter>("Awaiting review");
   const [openId, setOpenId] = useState<string | null>(null);
   const [loadedAt, setLoadedAt] = useState(0);
 
@@ -43,12 +59,12 @@ export default function Queue() {
   useEffect(load, [load]);
 
   const insights = useMemo(() => data?.insights ?? [], [data]);
-  // Needs-a-human first: unreviewed before reviewed, then by the severity
-  // Sumo's AI recommends (falling back to the Insight's own), newest first.
+  // Highest severity Sumo's AI recommends first (falling back to the
+  // Insight's own), then newest.
   const rows = useMemo(
     () =>
       insights
-        .filter((i) => filter === "All" || (filter === "Reviewed" ? i.commentCount > 0 : i.commentCount === 0))
+        .filter((i) => matches(filter, i))
         .toSorted(
           (a, b) =>
             Number(a.commentCount > 0) - Number(b.commentCount > 0) ||
@@ -57,133 +73,172 @@ export default function Queue() {
         ),
     [insights, filter],
   );
-  const count = (v: string) => insights.filter((i) => i.verdict === v).length;
+  const openCount = insights.filter((i) => i.status !== "Closed").length;
+  const awaiting = insights.filter((i) => i.commentCount === 0).length;
+  const verdictCounts = VERDICTS.map((x) => ({ ...x, n: insights.filter((i) => i.verdict === x.v).length }));
+  const triaged = verdictCounts.reduce((s, x) => s + x.n, 0);
   const open = insights.find((i) => i.id === openId) ?? null;
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      <header className="flex items-center justify-between border-b border-zinc-800 px-6 py-3">
-        <div className="flex items-baseline gap-3">
-          <span className="text-sm font-semibold tracking-tight">SOC Buddy</span>
-          <span className="text-xs text-zinc-500">reviewing Sumo Cloud SIEM · no re-investigation</span>
-        </div>
-        <div className="flex items-center gap-3 text-xs text-zinc-400">
-          {loadedAt > 0 && <span>Updated {new Date(loadedAt).toLocaleTimeString()}</span>}
-          <button onClick={load} className="rounded border border-zinc-800 px-2 py-1 hover:border-zinc-600 hover:text-zinc-200">
-            Refresh
-          </button>
-        </div>
-      </header>
+    <div className="min-h-screen bg-zinc-950 text-sm text-zinc-100">
+      <div className="mx-auto max-w-6xl px-6 md:px-8">
+        <header className="flex items-center justify-between gap-4 border-b border-zinc-900 py-5">
+          <h1 className="text-[15px] font-semibold tracking-tight">SOC Buddy</h1>
+          <div className="flex items-center gap-4 text-xs text-zinc-400">
+            {data && (
+              <span className="hidden sm:inline">
+                {data.modelCallsToday} model call{data.modelCallsToday === 1 ? "" : "s"} today
+              </span>
+            )}
+            {loadedAt > 0 && (
+              <span>Updated {new Date(loadedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+            )}
+            <button
+              onClick={load}
+              aria-label="Refresh"
+              title="Refresh"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <path d="M21 3v6h-6" />
+              </svg>
+            </button>
+          </div>
+        </header>
 
-      <main className="space-y-6 px-6 py-6">
         {error && (
-          <div className="rounded border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+          <div className="mt-6 rounded-md border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-200">
             Couldn&apos;t load Insights from Sumo: {error}
           </div>
         )}
 
-        <section className="grid grid-cols-2 gap-3 md:grid-cols-6">
-          <Kpi label="Open insights" value={data ? insights.filter((i) => i.status !== "Closed").length : "–"} sub="in Sumo Cloud SIEM" />
-          <Kpi label="Awaiting review" value={data ? insights.filter((i) => i.commentCount === 0).length : "–"} sub="no analyst comment yet" accent />
-          <Kpi label="Malicious" value={data ? count("MALICIOUS") : "–"} sub="Sumo AI verdict" />
-          <Kpi label="Suspicious" value={data ? count("SUSPICIOUS") : "–"} sub="Sumo AI verdict" />
-          <Kpi label="Benign" value={data ? count("BENIGN") : "–"} sub="Sumo AI verdict" />
-          <Kpi label="Model calls today" value={data ? data.modelCallsToday : "–"} sub="plain-English rewrites only" />
-        </section>
-
-        <section className="grid gap-3 md:grid-cols-2">
-          <Panel title="Insights by Sumo severity">
-            <Bars items={["CRITICAL", "HIGH", "MEDIUM", "LOW"].map((s) => [s, insights.filter((i) => i.severity === s).length])} />
-          </Panel>
-          <Panel title="Sumo AI verdicts">
-            <Bars
-              items={["MALICIOUS", "SUSPICIOUS", "BENIGN", "INCONCLUSIVE"].map((v) => [verdictLabel(v), count(v)])}
-            />
-          </Panel>
-        </section>
-
-        <section className="rounded-lg border border-zinc-800">
-          <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 px-4 py-3">
-            {FILTERS.map((f) => (
-              <button
-                key={f}
-                onClick={() => setFilter(f)}
-                className={`rounded-full px-3 py-1 text-xs ${filter === f ? "bg-zinc-100 text-zinc-900" : "bg-zinc-900 text-zinc-400 hover:text-zinc-200"}`}
-              >
-                {f}
-              </button>
-            ))}
-            <span className="ml-auto text-xs text-zinc-500">{data ? `${rows.length} insights` : "Loading from Sumo…"}</span>
+        <section className="flex flex-wrap items-end justify-between gap-6 pb-7 pt-10">
+          <div>
+            <div className="text-xs text-zinc-400">Awaiting review</div>
+            <div className="mt-1.5 flex items-baseline gap-3">
+              <span className="text-4xl font-semibold leading-none tracking-tight tabular-nums">{data ? awaiting : "–"}</span>
+              {data && <span className="text-zinc-400">of {openCount} open insights</span>}
+            </div>
           </div>
-          <table className="w-full text-left text-sm">
-            <thead className="text-xs text-zinc-500">
-              <tr className="border-b border-zinc-800">
-                <th className="px-4 py-2 font-normal">Insight</th>
-                <th className="px-4 py-2 font-normal">Severity · Sumo → AI</th>
-                <th className="px-4 py-2 font-normal">Entity</th>
-                <th className="px-4 py-2 text-right font-normal">Signals</th>
-                <th className="px-4 py-2 font-normal">Sumo AI verdict</th>
-                <th className="px-4 py-2 text-right font-normal">Sumo confidence</th>
-                <th className="px-4 py-2 font-normal">Review</th>
-                <th className="px-4 py-2 text-right font-normal">Age</th>
+          <div className="w-full max-w-sm">
+            <div className="flex justify-between gap-4 text-xs text-zinc-400">
+              <span>Sumo AI verdicts</span>
+              <span className={data ? "" : "invisible"}>
+                {verdictCounts
+                  .filter((x) => x.v !== "INCONCLUSIVE" || x.n > 0)
+                  .map((x, k) => (
+                    <span key={x.v}>
+                      {k > 0 && " · "}
+                      <span className={x.n > 0 ? x.text : ""}>
+                        {x.n} {verdictLabel(x.v).toLowerCase()}
+                      </span>
+                    </span>
+                  ))}
+              </span>
+            </div>
+            <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-zinc-900" role="img" aria-label="Share of Insights by Sumo AI verdict">
+              {triaged > 0 &&
+                verdictCounts.map((x) => x.n > 0 && <div key={x.v} className={x.bar} style={{ width: `${(x.n / triaged) * 100}%` }} />)}
+            </div>
+          </div>
+        </section>
+
+        <nav aria-label="Filter insights" className="flex gap-6 border-b border-zinc-900">
+          {FILTERS.map((f) => (
+            <button
+              key={f}
+              onClick={() => setFilter(f)}
+              aria-current={filter === f ? "page" : undefined}
+              className={`-mb-px min-h-11 border-b-2 text-[13px] ${filter === f ? "border-zinc-100 text-zinc-100" : "border-transparent text-zinc-400 hover:text-zinc-200"}`}
+            >
+              {f}
+              <span className="ml-1.5 text-zinc-500 tabular-nums">{data ? insights.filter((i) => matches(f, i)).length : ""}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead className="text-xs text-zinc-400">
+              <tr>
+                <th className="py-3 pr-4 font-normal">Insight</th>
+                <th className="px-4 py-3 font-normal">Entity</th>
+                <th className="px-4 py-3 font-normal">Severity</th>
+                <th className="px-4 py-3 font-normal">Sumo AI verdict</th>
+                <th className="py-3 pl-4 text-right font-normal">Age</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((i) => (
-                <tr
-                  key={i.id}
-                  onClick={() => setOpenId(i.id)}
-                  className={`cursor-pointer border-b border-zinc-900 hover:bg-zinc-900 ${openId === i.id ? "bg-zinc-900" : ""}`}
-                >
-                  <td className="px-4 py-3">
-                    <div className="font-mono text-xs text-zinc-500">{i.readableId}</div>
-                    <div className="text-zinc-200">{i.name}</div>
+              {!data && !error && (
+                <tr>
+                  <td colSpan={5} className="border-t border-zinc-900 py-10 text-center text-zinc-500">
+                    Loading from Sumo…
                   </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-1.5">
-                      <SeverityBadge s={i.severity} />
-                      {i.recommendedSeverity && i.recommendedSeverity !== i.severity && (
-                        <>
-                          <span className="text-zinc-600" aria-label="Sumo AI recommends">→</span>
-                          <SeverityBadge s={i.recommendedSeverity} />
-                        </>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="font-mono text-xs">{i.entity.value}</div>
-                    <div className="text-xs text-zinc-500">{i.entity.type}</div>
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums">{i.signalCount}</td>
-                  <td className="px-4 py-3">
-                    <VerdictText v={i.verdict} />
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-zinc-400">
-                    {i.confidence === null ? "–" : `${Math.round(i.confidence * 100)}%`}
-                  </td>
-                  <td className="px-4 py-3 text-xs">
-                    {i.commentCount > 0 ? (
-                      <span className="text-zinc-400">
-                        {i.commentCount} comment{i.commentCount === 1 ? "" : "s"}
-                      </span>
-                    ) : (
-                      <span className="text-sky-300">Awaiting review</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-right text-xs tabular-nums text-zinc-400">{ago(i.created, loadedAt)}</td>
                 </tr>
-              ))}
+              )}
+              {rows.map((i) => {
+                const sev = i.recommendedSeverity ?? i.severity;
+                const awaitingReview = i.commentCount === 0;
+                return (
+                  <tr
+                    key={i.id}
+                    onClick={() => setOpenId(i.id)}
+                    className={`cursor-pointer border-t border-zinc-900 hover:bg-zinc-900/50 ${openId === i.id ? "bg-zinc-900/50" : ""}`}
+                  >
+                    <td className="py-4 pr-4">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          aria-hidden
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${awaitingReview ? "bg-sky-400" : "bg-transparent"}`}
+                        />
+                        <div>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenId(i.id);
+                            }}
+                            className="text-left text-zinc-100 hover:underline"
+                          >
+                            {i.name}
+                          </button>
+                          <div className="mt-0.5 font-mono text-[11px] text-zinc-400">
+                            {i.readableId} ·{" "}
+                            {awaitingReview ? "awaiting review" : `${i.commentCount} comment${i.commentCount === 1 ? "" : "s"}`}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-4 font-mono text-[13px] text-zinc-300">{i.entity.value}</td>
+                    <td className="whitespace-nowrap px-4 py-4 text-xs">
+                      <span className={`font-semibold tracking-wide ${SEVERITY_TEXT[sev] ?? "text-zinc-300"}`}>{sev}</span>
+                      {i.recommendedSeverity && i.recommendedSeverity !== i.severity && (
+                        <span className="ml-1.5 text-zinc-400" title="Sumo's original severity; Sumo AI recommends the higher one">
+                          from {i.severity.toLowerCase()}
+                        </span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4">
+                      <span className={i.verdict ? "text-zinc-100" : "text-zinc-500"}>{verdictLabel(i.verdict)}</span>
+                      {i.confidence !== null && (
+                        <span className="ml-1.5 text-zinc-400 tabular-nums">{Math.round(i.confidence * 100)}%</span>
+                      )}
+                    </td>
+                    <td className="py-4 pl-4 text-right text-zinc-400 tabular-nums">{ago(i.created, loadedAt)}</td>
+                  </tr>
+                );
+              })}
               {data && rows.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-sm text-zinc-500">
-                    No insights match this filter.
+                  <td colSpan={5} className="border-t border-zinc-900 py-10 text-center text-zinc-500">
+                    {filter === "Awaiting review" ? "Nothing awaiting review." : "No insights match this filter."}
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
-        </section>
-      </main>
+        </div>
+      </div>
 
       {open && (
         <Flyout
@@ -196,42 +251,6 @@ export default function Queue() {
           onChanged={load}
         />
       )}
-    </div>
-  );
-}
-
-function Kpi({ label, value, sub, accent }: { label: string; value: string | number; sub: string; accent?: boolean }) {
-  return (
-    <div className={`rounded-lg border p-4 ${accent ? "border-sky-500/50 bg-sky-500/5" : "border-zinc-800 bg-zinc-900/40"}`}>
-      <div className="text-xs text-zinc-400">{label}</div>
-      <div className={`mt-1 text-2xl font-semibold tabular-nums ${accent ? "text-sky-200" : ""}`}>{value}</div>
-      <div className="mt-1 text-[11px] text-zinc-500">{sub}</div>
-    </div>
-  );
-}
-
-function Panel({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4">
-      <div className="mb-3 text-xs text-zinc-400">{title}</div>
-      {children}
-    </div>
-  );
-}
-
-function Bars({ items }: { items: [string, number][] }) {
-  const max = Math.max(1, ...items.map(([, n]) => n));
-  return (
-    <div className="space-y-2">
-      {items.map(([label, n]) => (
-        <div key={label} className="flex items-center gap-3 text-xs">
-          <span className="w-24 text-zinc-400">{label}</span>
-          <div className="h-2 flex-1 rounded bg-zinc-800">
-            <div className="h-2 rounded bg-zinc-300" style={{ width: `${(n / max) * 100}%` }} />
-          </div>
-          <span className="w-4 text-right tabular-nums text-zinc-300">{n}</span>
-        </div>
-      ))}
     </div>
   );
 }
