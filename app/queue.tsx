@@ -127,17 +127,12 @@ export default function Queue() {
   return (
     <div className="min-h-screen bg-zinc-950 text-sm text-zinc-100">
       <div className="mx-auto max-w-6xl px-6 md:px-8">
-        <header className="flex items-center justify-between gap-4 border-b border-zinc-900 py-5">
+        <header className="flex items-center justify-between gap-4 py-5">
           <h1 className="flex items-center gap-2.5 text-[15px] font-semibold tracking-tight">
             <Logo />
             SOC Buddy
           </h1>
           <div className="flex items-center gap-4 text-xs text-zinc-400">
-            {data && (
-              <span className="hidden sm:inline">
-                {data.modelCallsToday} model call{data.modelCallsToday === 1 ? "" : "s"} today
-              </span>
-            )}
             {loadedAt > 0 && (
               <span>Updated {new Date(loadedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
             )}
@@ -174,6 +169,11 @@ export default function Queue() {
                 </div>
               ))}
             </dl>
+            {data && (
+              <p className="mt-3 border-t border-zinc-900 pt-2 text-xs text-zinc-500">
+                {data.modelCallsToday} model call{data.modelCallsToday === 1 ? "" : "s"} today (SOC Buddy summaries only)
+              </p>
+            )}
           </section>
         )}
 
@@ -183,7 +183,7 @@ export default function Queue() {
           </div>
         )}
 
-        <section className="flex flex-wrap items-end justify-between gap-6 pb-7 pt-10">
+        <section className="pb-7 pt-8">
           <div>
             <div className="text-xs text-zinc-400">Awaiting review</div>
             <div className="mt-1.5 flex items-baseline gap-3">
@@ -191,30 +191,10 @@ export default function Queue() {
               {data && <span className="text-zinc-400">of {openCount} open insights</span>}
             </div>
           </div>
-          <div className="w-full max-w-sm">
-            <div className="flex justify-between gap-4 text-xs text-zinc-400">
-              <span>Sumo AI verdicts</span>
-              <span className={data ? "" : "invisible"}>
-                {verdictCounts
-                  .filter((x) => x.v !== "INCONCLUSIVE" || x.n > 0)
-                  .map((x, k) => (
-                    <span key={x.v}>
-                      {k > 0 && " · "}
-                      <span className={x.n > 0 ? x.text : ""}>
-                        {x.n} {verdictLabel(x.v).toLowerCase()}
-                      </span>
-                    </span>
-                  ))}
-              </span>
-            </div>
-            <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-zinc-900" role="img" aria-label="Share of Insights by Sumo AI verdict">
-              {triaged > 0 &&
-                verdictCounts.map((x) => x.n > 0 && <div key={x.v} className={x.bar} style={{ width: `${(x.n / triaged) * 100}%` }} />)}
-            </div>
-          </div>
         </section>
 
-        <nav aria-label="Filter insights" className="flex gap-6 border-b border-zinc-900">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 border-b border-zinc-900">
+        <nav aria-label="Filter insights" className="flex gap-6">
           {FILTERS.map((f) => (
             <button
               key={f}
@@ -230,6 +210,23 @@ export default function Queue() {
             </button>
           ))}
         </nav>
+        {data && triaged > 0 && (
+          <div className="flex items-center gap-2 py-2 text-xs text-zinc-400">
+            {/* One small square per Insight, coloured by Sumo's verdict: calmer than a full-width bar. */}
+            <span className="flex gap-[3px]" aria-hidden="true">
+              {verdictCounts.flatMap((x) =>
+                Array.from({ length: x.n }, (_, k) => <span key={`${x.v}${k}`} className={`h-2 w-2 rounded-[2px] ${x.bar}`} />),
+              )}
+            </span>
+            <span>
+              {verdictCounts
+                .filter((x) => x.n > 0)
+                .map((x) => `${x.n} ${verdictLabel(x.v).toLowerCase()}`)
+                .join(" · ")}
+            </span>
+          </div>
+        )}
+        </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left">
@@ -267,7 +264,7 @@ export default function Queue() {
                       <div className="flex items-center gap-2.5">
                         <span
                           aria-hidden
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${awaitingReview ? "bg-sky-400" : "bg-transparent"}`}
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${awaitingReview ? "bg-sky-400" : "bg-zinc-700"}`}
                         />
                         <div>
                           <button
@@ -315,6 +312,20 @@ export default function Queue() {
             </tbody>
           </table>
         </div>
+
+        {data && rows.length > 0 && (
+          <p className="flex flex-wrap justify-center gap-x-5 gap-y-1 py-7 text-xs text-zinc-400">
+            <span>
+              <kbd className="font-mono text-zinc-200">j k</kbd> move
+            </span>
+            <span>
+              <kbd className="font-mono text-zinc-200">Enter</kbd> open
+            </span>
+            <span>
+              <kbd className="font-mono text-zinc-200">?</kbd> all shortcuts
+            </span>
+          </p>
+        )}
       </div>
 
       {open && (
