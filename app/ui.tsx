@@ -53,6 +53,17 @@ export function ago(iso: string, now = Date.now()) {
 export const fmtTime = (iso: string) =>
   new Date(toMs(iso)).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
+/** The buddy: two eyes and a smile on a sky tile. Same drawing as app/icon.svg. */
+export function Logo({ size = 24 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
+      <rect width="48" height="48" rx="12" fill="#38bdf8" />
+      <path d="M18 17V23M30 17V23" stroke="#09090b" strokeWidth="4.5" strokeLinecap="round" />
+      <path d="M16 30Q24 36 32 30" fill="none" stroke="#09090b" strokeWidth="4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function SectionTitle({ children, note }: { children: React.ReactNode; note?: string }) {
   return (
     <h3 className="text-xs uppercase tracking-wide text-zinc-500">

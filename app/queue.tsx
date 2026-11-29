@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { InsightRow, Verdict } from "@/lib/sumo";
 import { Flyout } from "./flyout";
-import { ago, verdictLabel } from "./ui";
+import { ago, Logo, verdictLabel } from "./ui";
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
 const rank = (s: string) => SEVERITY_RANK[s] ?? 0;
@@ -83,7 +83,10 @@ export default function Queue() {
     <div className="min-h-screen bg-zinc-950 text-sm text-zinc-100">
       <div className="mx-auto max-w-6xl px-6 md:px-8">
         <header className="flex items-center justify-between gap-4 border-b border-zinc-900 py-5">
-          <h1 className="text-[15px] font-semibold tracking-tight">SOC Buddy</h1>
+          <h1 className="flex items-center gap-2.5 text-[15px] font-semibold tracking-tight">
+            <Logo />
+            SOC Buddy
+          </h1>
           <div className="flex items-center gap-4 text-xs text-zinc-400">
             {data && (
               <span className="hidden sm:inline">
