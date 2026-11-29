@@ -168,6 +168,9 @@ function PlainEnglish({ id }: { id: string }) {
 // ── 2. Sumo's verdict ───────────────────────────────────────────────────────
 
 function SumoVerdict({ triage }: { triage: Triage | null }) {
+  // Sumo's evidence is long; the plain-English card above is the short read.
+  // Titles stay visible, details open on demand.
+  const [open, setOpen] = useState<Set<number>>(() => new Set());
   if (!triage) {
     return (
       <section>
@@ -176,9 +179,28 @@ function SumoVerdict({ triage }: { triage: Triage | null }) {
       </section>
     );
   }
+  const items = triage.keyEvidence;
+  const allOpen = items.length > 0 && open.size === items.length;
+  const toggle = (n: number) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(n)) next.delete(n);
+      else next.add(n);
+      return next;
+    });
   return (
     <section>
-      <SectionTitle note="from Sumo's AI SOC Analyst, as written">Sumo AI verdict</SectionTitle>
+      <div className="flex items-baseline justify-between gap-3">
+        <SectionTitle note="from Sumo's AI SOC Analyst, as written">Sumo AI verdict</SectionTitle>
+        {items.length > 0 && (
+          <button
+            onClick={() => setOpen(allOpen ? new Set() : new Set(items.map((_, n) => n)))}
+            className="shrink-0 text-xs text-zinc-400 hover:text-zinc-200"
+          >
+            {allOpen ? "Collapse all" : "Expand all"}
+          </button>
+        )}
+      </div>
       <p className="mt-2">
         <VerdictText v={triage.verdict} className="text-base font-semibold" />
         {triage.recommendedSeverity && (
@@ -187,22 +209,46 @@ function SumoVerdict({ triage }: { triage: Triage | null }) {
           </span>
         )}
       </p>
-      <ol className="mt-3 space-y-3">
-        {triage.keyEvidence.map((e, n) => (
-          <li key={n} className="rounded border border-zinc-800 px-3 py-2">
-            <div className="font-medium text-zinc-200">{stripTicks(e.title)}</div>
-            <p className="mt-1 text-zinc-400">{stripTicks(e.reasoning)}</p>
-            {e.signals.map((s, k) => (
-              <div key={k} className="mt-2 border-l border-zinc-800 pl-3 text-xs">
-                <span className={VERDICT_TONE[s.verdict] ?? "text-zinc-400"}>{s.title}</span>
-                <div className="mt-0.5 text-zinc-400">
-                  <span className="text-zinc-500">Root cause: </span>
-                  {stripTicks(s.rootCause)}
+      {items.length > 0 && (
+        <p className="mt-1 text-xs text-zinc-500">
+          {items.length} evidence item{items.length === 1 ? "" : "s"} · click one for Sumo&apos;s reasoning and root cause
+        </p>
+      )}
+      <ol className="mt-3 space-y-2">
+        {items.map((e, n) => {
+          const isOpen = open.has(n);
+          const panelId = `evidence-${n}`;
+          return (
+            <li key={n} className="rounded border border-zinc-800">
+              <button
+                onClick={() => toggle(n)}
+                aria-expanded={isOpen}
+                aria-controls={panelId}
+                className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-zinc-900/60"
+              >
+                <span className="mt-0.5 w-4 shrink-0 text-xs tabular-nums text-zinc-500">{n + 1}</span>
+                <span className="flex-1 font-medium text-zinc-200">{stripTicks(e.title)}</span>
+                <span aria-hidden className={`mt-0.5 shrink-0 text-xs text-zinc-500 transition-transform ${isOpen ? "rotate-90" : ""}`}>
+                  ▶
+                </span>
+              </button>
+              {isOpen && (
+                <div id={panelId} className="px-3 pb-3 pl-9">
+                  <p className="text-zinc-400">{stripTicks(e.reasoning)}</p>
+                  {e.signals.map((s, k) => (
+                    <div key={k} className="mt-2 border-l border-zinc-800 pl-3 text-xs">
+                      <span className={VERDICT_TONE[s.verdict] ?? "text-zinc-400"}>{s.title}</span>
+                      <div className="mt-0.5 text-zinc-400">
+                        <span className="text-zinc-500">Root cause: </span>
+                        {stripTicks(s.rootCause)}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              </div>
-            ))}
-          </li>
-        ))}
+              )}
+            </li>
+          );
+        })}
       </ol>
     </section>
   );
