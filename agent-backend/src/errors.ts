@@ -34,6 +34,13 @@ export function classify(err: unknown): AgentFailure {
     }
   }
   const msg = inner instanceof Error ? inner.message : String(inner);
+  if (/free tier|do(es)? not have access to this model|insufficient (funds|credits)/i.test(msg)) {
+    return {
+      code: "model_access",
+      message: `Your AI Gateway plan can't use ${config.gatewayModel}. Add AI Gateway credits in the Vercel dashboard, or set MODEL_PROVIDER=local in agent-backend/.env.local to use the local model.`,
+      retryable: false,
+    };
+  }
   if (/ECONNREFUSED|fetch failed|ENOTFOUND|ETIMEDOUT|socket/i.test(msg)) {
     return {
       code: "model_unreachable",

@@ -52,7 +52,7 @@ All backend endpoints except `/health` require `Authorization: Bearer <AGENT_SER
 
 Errors:
 - **Before streaming:** JSON `{error}` with 400 (bad request), 401 (token), 413 (too large) or 500.
-- **During streaming:** an `error` chunk whose text is `{"agentError": {code, message, retryable}}`. Codes: `model_auth`, `model_quota`, `model_not_found`, `model_rate_limited`, `model_unavailable`, `model_unreachable`, `timeout`, `app_unavailable`, `agent_error`.
+- **During streaming:** an `error` chunk whose text is `{"agentError": {code, message, retryable}}`. Codes: `model_auth`, `model_access` (the plan has no access to the model), `model_quota`, `model_not_found`, `model_rate_limited`, `model_unavailable`, `model_unreachable`, `timeout`, `app_unavailable`, `agent_error`.
 - **Tool failures** (bad input, an app error) don't end the turn. They come back to the model as plain text, so it can correct itself.
 
 Model calls retry twice (`maxRetries: 2`), and the Gateway then tries the next provider in the order.
