@@ -103,7 +103,7 @@ export const tools = {
               })),
             }
           : "Sumo has not triaged this Insight",
-        signals: i.signals.map((s) => ({ time: s.time, name: s.name, stage: s.stage, severity: s.severity, summary: s.summary, users: s.users, hosts: s.hosts, ips: s.ips })),
+        signals: i.signals.map((s) => ({ time: s.time, name: s.name, stage: s.stage, severity: s.severity, summary: s.summary, recordDetails: s.details, users: s.users, hosts: s.hosts, ips: s.ips })),
         comments: d.comments.map((c) => ({ author: c.author, time: c.time, body: c.body })),
         actionsTheAnalystCanTakeInSocBuddy: d.containment.map((c) => `${c.label}${c.target ? ` ${c.target}` : ""}`),
         sumoUrl: d.sumoUrl,
@@ -122,14 +122,14 @@ export const tools = {
       const rows = await app.queue();
       const details = await Promise.all(rows.map((r) => app.insight(r.id).catch(() => null)));
       const insights: unknown[] = [];
-      const signals: { time: string; insight: string; name: string; stage: string; severity: number; summary: string }[] = [];
+      const signals: { time: string; insight: string; name: string; stage: string; severity: number; summary: string; recordDetails: string[] }[] = [];
       details.forEach((d, n) => {
         if (!d) return;
         const asEntity = d.insight.entity.value.toLowerCase() === needle;
         const hits = d.insight.signals.filter((s) => [...s.users, ...s.hosts, ...s.ips].some((v) => v.toLowerCase() === needle));
         if (!asEntity && !hits.length) return;
         insights.push({ ...compactRow(rows[n]), matchedAs: asEntity ? "Insight entity" : "named in signals" });
-        for (const s of hits) signals.push({ time: s.time, insight: d.insight.readableId, name: s.name, stage: s.stage, severity: s.severity, summary: s.summary });
+        for (const s of hits) signals.push({ time: s.time, insight: d.insight.readableId, name: s.name, stage: s.stage, severity: s.severity, summary: s.summary, recordDetails: s.details });
       });
       signals.sort((a, b) => a.time.localeCompare(b.time));
       return {

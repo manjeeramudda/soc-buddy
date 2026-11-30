@@ -79,6 +79,11 @@ export type Signal = {
   ips: string[];
   hosts: string[];
   users: string[];
+  /**
+   * Free text from the signal's records (e.g. an app name or an email
+   * subject). Attacker-controllable: the agent treats it as untrusted data.
+   */
+  details: string[];
 };
 
 export type InsightDetail = InsightRow & { mitre: string[]; signals: Signal[] };
@@ -191,6 +196,7 @@ export async function getInsight(id: string): Promise<InsightDetail> {
           ),
           hosts: uniq(recs.map((r) => r.device_hostname ?? r.srcDevice_hostname)),
           users: uniq(recs.map((r) => r.user_username)),
+          details: uniq(recs.map((r) => (typeof r.description === "string" ? r.description.slice(0, 500) : null))).slice(0, 5),
         };
       })
       .sort((a, b) => a.time.localeCompare(b.time)),

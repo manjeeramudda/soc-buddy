@@ -37,7 +37,8 @@ app.post("/chat", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
   const analyst = (c.req.header("x-soc-analyst") ?? "").replace(/[^\w.@ -]/g, "").slice(0, 64);
   if (!analyst) return c.json({ error: "x-soc-analyst header is required" }, 400);
 
-  const body = (await c.req.json().catch(() => null)) as { id?: string; messages?: unknown } | null;
+  const body = (await c.req.json().catch(() => null)) as { id?: string; messages?: unknown; focus?: unknown } | null;
+  const focus = typeof body?.focus === "string" && /^INSIGHT-\d{1,8}$/.test(body.focus) ? body.focus : undefined;
   const chatId = String(body?.id ?? "unknown").slice(0, 64);
   const parsed = await safeValidateUIMessages<UIMessage>({ messages: body?.messages });
   if (!parsed.success) return c.json({ error: `Invalid messages: ${parsed.error.message}` }, 400);
@@ -50,7 +51,7 @@ app.post("/chat", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
   const t0 = Date.now();
 
   return createAgentUIStreamResponse({
-    agent: createAgent({ analyst, chatId }),
+    agent: createAgent({ analyst, chatId, focus }),
     uiMessages: messages,
     abortSignal: c.req.raw.signal,
     onFinish: () => {
@@ -60,7 +61,7 @@ app.post("/chat", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
     // back to the model as plain text so it can correct itself (and to the
     // panel's tool row); only model/provider failures end the turn.
     onError: (err: unknown) => {
-      if (isToolError(err)) return errorText(err).slice(0, 600);
+      if (isToolError(err)) return errorText(err).slice(0, 600); // audited by the agent's onStepEnd
       const f = classify(err);
       console.error(`[agent] ${f.code}: ${errorText(err)}`);
       void audit({ type: "chat_error", analyst, chatId, error: `${f.code}: ${f.message}`, model: modelLabel() });

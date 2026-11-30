@@ -34,11 +34,15 @@ function model() {
   return local.chatModel(config.localModel);
 }
 
-export function createAgent(ctx: { analyst: string; chatId: string }) {
-  const started = new Map<string, number>();
+export function createAgent(ctx: { analyst: string; chatId: string; focus?: string }) {
+  const audited = new Set<string>();
   return new ToolLoopAgent({
     model: model(),
-    instructions: INSTRUCTIONS,
+    // The open Insight comes from SOC Buddy's UI state (validated by the
+    // server), not from alert data, so it can sit outside the delimiters.
+    instructions: ctx.focus
+      ? `${INSTRUCTIONS}\n\nThe analyst currently has ${ctx.focus} open in SOC Buddy. "This Insight" or "this one" means ${ctx.focus}.`
+      : INSTRUCTIONS,
     tools,
     stopWhen: isStepCount(config.maxSteps),
     temperature: 0.1,
@@ -47,11 +51,8 @@ export function createAgent(ctx: { analyst: string; chatId: string }) {
     ...(config.provider === "gateway"
       ? { providerOptions: { gateway: { order: config.gatewayOrder } } }
       : {}),
-    onToolExecutionStart({ toolCall }) {
-      started.set(toolCall.toolCallId, Date.now());
-    },
     onToolExecutionEnd({ toolCall, toolOutput, toolExecutionMs }) {
-      started.delete(toolCall.toolCallId);
+      audited.add(toolCall.toolCallId);
       const ok = toolOutput.type === "tool-result";
       void audit({
         type: "tool_call",
@@ -62,9 +63,28 @@ export function createAgent(ctx: { analyst: string; chatId: string }) {
         input: toolCall.input,
         ok,
         ...(ok ? { output: toolOutput.output } : { error: errorText(toolOutput.error) }),
-        ms: toolExecutionMs,
+        ms: Math.round(toolExecutionMs),
         model: modelLabel(),
       });
+    },
+    // Tool calls the model got wrong (bad input, unknown tool) never reach
+    // execute, so onToolExecutionEnd misses them. Record them from the step.
+    onStepEnd({ content }) {
+      for (const part of content) {
+        if (part.type !== "tool-error" || audited.has(part.toolCallId)) continue;
+        audited.add(part.toolCallId);
+        void audit({
+          type: "tool_call",
+          analyst: ctx.analyst,
+          chatId: ctx.chatId,
+          tool: part.toolName,
+          toolCallId: part.toolCallId,
+          input: part.input,
+          ok: false,
+          error: errorText(part.error).slice(0, 600),
+          model: modelLabel(),
+        });
+      }
     },
   });
 }

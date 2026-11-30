@@ -86,6 +86,8 @@ export type Signal = {
   ips: string[];
   hosts: string[];
   users: string[];
+  /** Free text from the signal's records. Untrusted. */
+  details: string[];
 };
 
 export type InsightDetail = {
