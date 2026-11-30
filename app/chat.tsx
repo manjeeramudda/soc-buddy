@@ -1,18 +1,24 @@
 "use client";
 
 /**
- * Ask SOC Buddy: a pop-up in the bottom-right corner for the read-only
- * investigation agent. The browser only talks to /api/chat (session-checked);
- * the app forwards to the agent backend. Two tabs: the conversation, and the
- * audit log of every tool call the agent made.
+ * Ask SOC Buddy: one pop-up in the bottom-right corner for the read-only
+ * investigation agent, shared by the whole app (see assistant.tsx). The
+ * browser only talks to /api/chat and sends at most an Insight ID with a
+ * message; the app checks access and the agent loads the Insight itself.
  *
- * Keyboard: `a` toggles the panel and focuses the input, Enter sends,
- * Shift+Enter adds a line, Esc leaves the input.
+ * Tabs: the conversation, the history of threads (one per Insight asked
+ * about, plus whole-queue threads), and the audit log.
+ *
+ * Keyboard: `a` (in the queue) asks about the highlighted or open Insight,
+ * `A` about the whole queue; Enter sends, Shift+Enter adds a line, Esc leaves
+ * the input.
  */
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from "ai";
+import { getToolName, isToolUIPart, type UIMessage } from "ai";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Decode, isTyping, Logo } from "./ui";
+import { scopeLabel, useAssistant, type InsightScope, type Thread } from "./assistant";
+import { EntityTable, TimelineView, TriageCard, type ViewOutput } from "./chat-views";
+import { ago, Decode, Logo } from "./ui";
 
 export const CHAT_WIDTH = 400;
 /** Space the pop-up takes from the right edge (width + margins), so the review flyout can sit beside it. */
@@ -20,40 +26,26 @@ export const CHAT_OFFSET = CHAT_WIDTH + 32;
 
 type Status = { up: boolean; model: string | null };
 
-export function ChatPanel({ open, onToggle, focus }: { open: boolean; onToggle: () => void; focus: string | null }) {
-  // Mounted on first open (so nothing here runs during prerender), then kept
-  // mounted while hidden so the conversation survives closing the panel.
-  const [mounted, setMounted] = useState(false);
-  if (open && !mounted) setMounted(true);
-
-  // `a` toggles the panel from anywhere except a text field.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "a" || isTyping(e)) return;
-      e.preventDefault();
-      onToggle();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onToggle]);
-
+/** The corner launcher plus the pop-up. `reviewing`: an Insight's review flyout is open. */
+export function ChatPanel({ reviewing }: { reviewing: boolean }) {
+  const { open, active, toggle } = useAssistant();
   return (
     <>
-      {mounted && <Panel open={open} onToggle={onToggle} focus={focus} />}
-      {/* The launcher in the corner: opens the pop-up, and closes it again. */}
+      {/* Mounted on first open, then kept while hidden so threads survive closing. */}
+      {active && <Panel />}
       <button
-        onClick={onToggle}
+        onClick={toggle}
         aria-expanded={open}
         aria-label={open ? "Close Ask SOC Buddy" : "Ask SOC Buddy"}
-        title={open ? "Close (a)" : "Ask SOC Buddy (a)"}
-        className={`fixed right-4 z-30 flex h-11 items-center gap-2 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-100 shadow-xl shadow-black/60 hover:border-zinc-500 ${open || focus ? "w-11 justify-center" : "pl-2 pr-4"} ${focus && !open ? "bottom-24" : "bottom-4"}`}
+        title={open ? "Close" : "Ask SOC Buddy (a)"}
+        className={`fixed right-4 z-30 flex h-11 items-center gap-2 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-100 shadow-xl shadow-black/60 hover:border-zinc-500 ${open || reviewing ? "w-11 justify-center" : "pl-2 pr-4"} ${reviewing && !open ? "bottom-24" : "bottom-4"}`}
       >
         {/* With an Insight open it turns round and sits above the review's footer buttons. */}
         {open ? (
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="m6 9 6 6 6-6" />
           </svg>
-        ) : focus ? (
+        ) : reviewing ? (
           <Logo size={28} />
         ) : (
           <>
@@ -67,16 +59,36 @@ export function ChatPanel({ open, onToggle, focus }: { open: boolean; onToggle: 
   );
 }
 
-function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void; focus: string | null }) {
+const IconButton = ({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) => (
+  <button
+    onClick={onClick}
+    aria-label={label}
+    title={label}
+    className="flex h-8 w-8 items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+  >
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {children}
+    </svg>
+  </button>
+);
+
+function Panel() {
+  const { open, active, close, newThread, threads } = useAssistant();
   const [analyst, setAnalyst] = useState<string | null>(null);
-  const [tab, setTab] = useState<"chat" | "audit">("chat");
-  const [chatId, setChatId] = useState(() => crypto.randomUUID());
+  const [tab, setTab] = useState<"chat" | "history" | "audit">("chat");
   const [status, setStatus] = useState<Status | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [shownId, setShownId] = useState(active?.id);
+
+  // A new or different thread (e.g. "Ask about this Insight") shows the conversation.
+  if (active?.id !== shownId) {
+    setShownId(active?.id);
+    setTab("chat");
+  }
 
   useEffect(() => {
     if (open) requestAnimationFrame(() => inputRef.current?.focus());
-  }, [open, tab]);
+  }, [open, tab, active?.id]);
 
   // The session is issued silently for the local analyst; this only reads the name for the footer.
   useEffect(() => {
@@ -100,6 +112,8 @@ function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void;
     return () => clearInterval(t);
   }, [open]);
 
+  if (!active) return null;
+
   return (
     // A pop-up above the corner launcher. The review flyout shifts left of
     // it (--chat-w, set by the queue).
@@ -107,7 +121,7 @@ function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void;
       hidden={!open}
       aria-label="Ask SOC Buddy"
       className="fixed bottom-[4.5rem] right-4 z-30 flex flex-col overflow-hidden rounded-lg border border-zinc-700/70 bg-zinc-900 text-sm text-zinc-100 shadow-2xl shadow-black/70"
-      style={{ width: CHAT_WIDTH, height: "min(600px, calc(100vh - 6rem))" }}
+      style={{ width: CHAT_WIDTH, height: "min(640px, calc(100vh - 6rem))" }}
     >
       <header className="flex items-center gap-3 border-b border-zinc-800 px-4 py-3.5">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-zinc-700 bg-zinc-950">
@@ -115,51 +129,38 @@ function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void;
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">SOC Buddy / Assistant</p>
-          <h2 className="mt-0.5 truncate text-[15px] font-semibold tracking-tight">Ask about the queue.</h2>
+          <h2 className="mt-0.5 truncate text-[15px] font-semibold tracking-tight">
+            {active.scope ? `Ask about ${active.scope.readableId}.` : "Ask about the queue."}
+          </h2>
         </div>
-        <button
-          onClick={() => {
-            setChatId(crypto.randomUUID());
-            setTab("chat");
-          }}
-          aria-label="Start a new conversation"
-          title="New conversation"
-          className="flex h-8 w-8 items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3 12a9 9 0 1 0 2.64-6.36" />
-            <path d="M3 3v6h6" />
-          </svg>
-        </button>
-        <button
-          onClick={onToggle}
-          aria-label="Minimise assistant"
-          title="Minimise (a)"
-          className="flex h-8 w-8 items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </button>
+        <IconButton label="New conversation" onClick={newThread}>
+          <path d="M3 12a9 9 0 1 0 2.64-6.36" />
+          <path d="M3 3v6h6" />
+        </IconButton>
+        <IconButton label="Minimise" onClick={close}>
+          <path d="m6 9 6 6 6-6" />
+        </IconButton>
       </header>
 
       <nav aria-label="Assistant views" className="flex gap-4 border-b border-zinc-800 px-4">
-        {(["chat", "audit"] as const).map((t) => (
+        {(["chat", "history", "audit"] as const).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
             aria-current={tab === t ? "page" : undefined}
             className={`-mb-px border-b py-2 font-mono text-[10px] uppercase tracking-[0.12em] ${tab === t ? "border-zinc-200 text-zinc-200" : "border-transparent text-zinc-500 hover:text-zinc-300"}`}
           >
-            {t === "chat" ? "Conversation" : "Audit log"}
+            {t === "chat" ? "Conversation" : t === "history" ? `History ${threads.length}` : "Audit log"}
           </button>
         ))}
       </nav>
 
       {tab === "chat" ? (
-        <Conversation key={chatId} chatId={chatId} focus={focus} inputRef={inputRef} analyst={analyst} status={status} />
+        <Conversation key={active.id} thread={active} inputRef={inputRef} analyst={analyst} status={status} />
+      ) : tab === "history" ? (
+        <History onPick={() => setTab("chat")} />
       ) : (
-        <AuditLog chatId={chatId} />
+        <AuditLog thread={active} />
       )}
     </aside>
   );
@@ -170,16 +171,40 @@ const Eyebrow = ({ children }: { children: React.ReactNode }) => (
   <p className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">{children}</p>
 );
 
-const Spinner = () => (
+export const Spinner = () => (
   <span aria-hidden className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-zinc-600 border-t-sky-300" />
 );
 
+/** The context chip: which Insight the conversation is about, with × to go back to the whole queue. */
+function ScopeChip({ scope, onClear }: { scope: InsightScope; onClear: () => void }) {
+  return (
+    <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-sky-400/40 bg-sky-400/10 py-0.5 pl-2.5 pr-1 text-[11px] text-sky-100">
+      <span className="truncate font-mono">{scopeLabel(scope)}</span>
+      <button
+        type="button"
+        onClick={onClear}
+        aria-label={`Stop scoping to ${scope.readableId}`}
+        title="Ask about the whole queue instead"
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-sky-200 hover:bg-sky-400/20"
+      >
+        ×
+      </button>
+    </span>
+  );
+}
+
 // ── Conversation ────────────────────────────────────────────────────────────
 
-const SUGGESTIONS = [
+const QUEUE_STARTERS = [
   "What's the most urgent Insight right now?",
   "Which Insights look related?",
   "Why did severity change on the top Insight?",
+];
+
+const scopedStarters = (s: InsightScope) => [
+  `Why is this ${s.severity.toLowerCase()}?`,
+  "Build the attack timeline",
+  "What should I do next?",
 ];
 
 /** An error from /api/chat (JSON body) or from the stream (agentError). */
@@ -196,44 +221,45 @@ function readError(err: Error): { message: string; retryable: boolean } {
 }
 
 function Conversation({
-  chatId,
-  focus,
+  thread,
   inputRef,
   analyst,
   status: agent,
 }: {
-  chatId: string;
-  focus: string | null;
+  thread: Thread;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   analyst: string | null;
   status: Status | null;
 }) {
-  const { messages, sendMessage, status, error, stop, regenerate, clearError } = useChat({
-    id: chatId,
-    transport: new DefaultChatTransport({ api: "/api/chat" }),
-  });
+  const { clearScope, setTitle } = useAssistant();
+  const { messages, sendMessage, status, error, stop, regenerate, clearError } = useChat({ chat: thread.chat });
   const [input, setInput] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const busy = status === "submitted" || status === "streaming";
+  const scope = thread.scope;
 
   useEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, status, error]);
 
+  // Only the Insight's ID goes with the message; the server loads the rest.
+  const body = useCallback(() => ({ insightId: scope?.readableId ?? null }), [scope]);
+
   const send = useCallback(
     (text: string) => {
       const t = text.trim();
       if (!t || busy) return;
       if (error) clearError();
-      // `focus` tells the agent which Insight the analyst has open.
-      void sendMessage({ text: t }, { body: { focus } });
+      setTitle(thread.id, t.slice(0, 80));
+      void sendMessage({ text: t }, { body: body() });
       setInput("");
     },
-    [busy, error, clearError, sendMessage, focus],
+    [busy, error, clearError, sendMessage, body, setTitle, thread.id],
   );
 
   const failure = error ? readError(error) : null;
+  const starters = scope ? scopedStarters(scope) : QUEUE_STARTERS;
 
   return (
     <>
@@ -241,11 +267,13 @@ function Conversation({
         {messages.length === 0 && (
           <div className="space-y-3">
             <p className="text-zinc-400">
-              Ask about the queue. The assistant reads Insights, signals and company context, and can draft summaries and handoff notes.
+              {scope
+                ? `Ask about ${scope.readableId}. SOC Buddy loads its signals, entities, timeline and summary for the assistant, so you don't need to paste anything.`
+                : "Ask about the queue. The assistant reads Insights, signals and company context, and can draft summaries and handoff notes."}{" "}
               It can&apos;t change anything.
             </p>
             <div className="flex flex-col items-start gap-1.5">
-              {(focus ? [`Summarize ${focus} and what it's connected to`, ...SUGGESTIONS] : SUGGESTIONS).map((s) => (
+              {starters.map((s) => (
                 <button
                   key={s}
                   onClick={() => send(s)}
@@ -270,7 +298,7 @@ function Conversation({
             <p>{failure.message}</p>
             <div className="mt-2 flex gap-2">
               {failure.retryable && (
-                <button onClick={() => (clearError(), void regenerate({ body: { focus } }))} className="rounded bg-red-200 px-2 py-0.5 font-medium text-zinc-900">
+                <button onClick={() => (clearError(), void regenerate({ body: body() }))} className="rounded bg-red-200 px-2 py-0.5 font-medium text-zinc-900">
                   Retry
                 </button>
               )}
@@ -289,7 +317,11 @@ function Conversation({
         }}
         className="border-t border-zinc-800 px-4 pb-3 pt-3"
       >
-        {focus && <p className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">Viewing {focus}</p>}
+        {scope && (
+          <div className="mb-2">
+            <ScopeChip scope={scope} onClear={clearScope} />
+          </div>
+        )}
         <div className="flex items-stretch gap-2 rounded-md border border-zinc-700 bg-zinc-950 p-1.5 focus-within:border-sky-400/70">
           <label htmlFor="chat-input" className="sr-only">
             Ask SOC Buddy
@@ -309,7 +341,7 @@ function Conversation({
                 e.currentTarget.blur();
               }
             }}
-            placeholder="Ask about an Insight, a user or a host…"
+            placeholder={scope ? `Ask about ${scope.readableId}…` : "Ask about an Insight, a user or a host…"}
             className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-zinc-100 placeholder:text-zinc-600 focus:outline-none"
           />
           {busy ? (
@@ -345,6 +377,35 @@ function Conversation({
         </p>
       </form>
     </>
+  );
+}
+
+// ── History ─────────────────────────────────────────────────────────────────
+
+function History({ onPick }: { onPick: () => void }) {
+  const { threads, active, select } = useAssistant();
+  return (
+    <ol className="flex-1 space-y-1.5 overflow-y-auto px-3 py-3">
+      {threads.map((t) => (
+        <li key={t.id}>
+          <button
+            onClick={() => {
+              select(t.id);
+              onPick();
+            }}
+            aria-current={t.id === active?.id ? "true" : undefined}
+            className={`w-full rounded-md border px-3 py-2 text-left ${t.id === active?.id ? "border-zinc-600 bg-zinc-800/60" : "border-zinc-800 hover:border-zinc-600"}`}
+          >
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">
+              <span className={t.scope ? "text-sky-200" : ""}>{t.scope ? t.scope.readableId : "Whole queue"}</span>
+              <span className="normal-case tracking-normal">{ago(new Date(t.createdAt).toISOString())} ago</span>
+            </div>
+            <p className="mt-1 truncate text-[13px] text-zinc-200">{t.title ?? "No messages yet"}</p>
+            {t.scope && <p className="truncate text-[11px] text-zinc-500">{scopeLabel(t.scope)}</p>}
+          </button>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -408,6 +469,12 @@ function toolLabel(name: string, input: Record<string, unknown> | undefined) {
       return `Reading SOC Buddy's summary of ${who(i.insightId)}`;
     case "draftHandoffNote":
       return `Drafting the handoff note for ${who(i.insightId)}`;
+    case "showTriageCard":
+      return `Building the triage card for ${who(i.insightId)}`;
+    case "showAttackTimeline":
+      return `Building the attack timeline${i.insightId ? ` for ${i.insightId}` : i.entity ? ` for ${i.entity}` : ""}${i.lastMinutes ? ` (last ${i.lastMinutes} min)` : i.lastHours ? ` (last ${i.lastHours} h)` : ""}${i.stage ? ` (${i.stage})` : ""}`;
+    case "showEntityTable":
+      return `Collecting entities and IOCs${i.insightId ? ` in ${i.insightId}` : i.entity ? ` around ${i.entity}` : ""}`;
     default:
       return `Running ${name}`;
   }
@@ -426,6 +493,7 @@ function ToolRow({ part }: { part: ToolPart }) {
   const label = toolLabel(name, part.input as Record<string, unknown> | undefined);
   const out = part.state === "output-available" ? (part.output as { injectionWarning?: string; untrusted?: string }) : null;
   const handoff = name === "draftHandoffNote" && out?.untrusted ? JSON.parse(plain(out)) as string : null;
+  const view = part.state === "output-available" ? (part.output as ViewOutput | null) : null;
   return (
     <div className="text-xs">
       <details className="group">
@@ -459,6 +527,9 @@ function ToolRow({ part }: { part: ToolPart }) {
         </p>
       )}
       {handoff && <CopyText text={handoff} />}
+      {view?.kind === "triage" && <TriageCard v={view} />}
+      {view?.kind === "timeline" && <TimelineView v={view} />}
+      {view?.kind === "entities" && <EntityTable v={view} />}
     </div>
   );
 }
@@ -487,6 +558,7 @@ type AuditEvent = {
   type: string;
   analyst: string;
   chatId: string;
+  insightId?: string;
   tool?: string;
   input?: unknown;
   output?: unknown;
@@ -497,13 +569,15 @@ type AuditEvent = {
   question?: string;
 };
 
-function AuditLog({ chatId }: { chatId: string }) {
-  const [scope, setScope] = useState<"chat" | "all">("all");
+function AuditLog({ thread }: { thread: Thread }) {
+  const [scope, setScope] = useState<"all" | "chat" | "insight">("all");
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const insightId = thread.scope?.readableId;
 
   const load = useCallback(() => {
-    fetch(`/api/chat/audit?limit=300${scope === "chat" ? `&chatId=${chatId}` : ""}`)
+    const q = scope === "chat" ? `&chatId=${thread.id}` : scope === "insight" && insightId ? `&insightId=${insightId}` : "";
+    fetch(`/api/chat/audit?limit=300${q}`)
       .then(async (r) => {
         const b = await r.json();
         if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
@@ -511,16 +585,16 @@ function AuditLog({ chatId }: { chatId: string }) {
         setError(null);
       })
       .catch((e: Error) => setError(e.message));
-  }, [scope, chatId]);
+  }, [scope, thread.id, insightId]);
   useEffect(load, [load]);
 
   return (
     <div className="flex-1 overflow-y-auto px-4 py-3">
       <div className="mb-3 flex items-center justify-between text-xs">
         <div className="flex gap-3">
-          {(["all", "chat"] as const).map((s) => (
+          {(insightId ? (["all", "chat", "insight"] as const) : (["all", "chat"] as const)).map((s) => (
             <button key={s} onClick={() => setScope(s)} className={scope === s ? "text-zinc-100" : "text-zinc-500 hover:text-zinc-300"}>
-              {s === "all" ? "All conversations" : "This conversation"}
+              {s === "all" ? "All" : s === "chat" ? "This conversation" : insightId}
             </button>
           ))}
         </div>
@@ -536,6 +610,7 @@ function AuditLog({ chatId }: { chatId: string }) {
             <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
               <span>
                 {new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })} · {e.analyst}
+                {e.insightId && <span className="ml-1.5 rounded bg-sky-400/10 px-1 font-mono text-sky-200">{e.insightId}</span>}
               </span>
               {e.ms !== undefined && <span className="tabular-nums">{e.ms} ms</span>}
             </div>
