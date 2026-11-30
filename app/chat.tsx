@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Ask SOC Buddy: a collapsible right-hand panel for the read-only
+ * Ask SOC Buddy: a floating, collapsible window for the read-only
  * investigation agent. The browser only talks to /api/chat (session-checked);
  * the app forwards to the agent backend. Two tabs: the conversation, and the
  * audit log of every tool call the agent made.
@@ -12,9 +12,11 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from "ai";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Decode, isTyping } from "./ui";
+import { Decode, isTyping, Logo } from "./ui";
 
-export const CHAT_WIDTH = 400;
+export const CHAT_WIDTH = 420;
+/** Space the floating window takes from the right edge (width + margins), so the flyout can sit beside it. */
+export const CHAT_OFFSET = CHAT_WIDTH + 32;
 
 type Status = { up: boolean; model: string | null };
 
@@ -71,52 +73,55 @@ function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void;
   }, [open]);
 
   return (
+    // A floating window over the queue, anchored top-right. The review
+    // flyout shifts left of it (--chat-w, set by the queue).
     <aside
       hidden={!open}
       aria-label="Ask SOC Buddy"
-      className="fixed inset-y-0 right-0 z-20 flex flex-col border-l border-zinc-800 bg-zinc-950 text-sm text-zinc-100"
+      className="fixed bottom-4 right-4 top-4 z-30 flex flex-col overflow-hidden rounded-lg border border-zinc-700/70 bg-zinc-900 text-sm text-zinc-100 shadow-2xl shadow-black/70"
       style={{ width: CHAT_WIDTH }}
     >
-      <header className="flex items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
-        <div>
-          <h2 className="text-[13px] font-semibold tracking-tight">Ask SOC Buddy</h2>
-          <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
-            <span
-              aria-hidden
-              className={`h-1.5 w-1.5 rounded-full ${status === null ? "bg-zinc-600" : status.up ? "bg-emerald-400" : "bg-red-400"}`}
-            />
-            {status === null ? "Checking agent…" : status.up ? `Read-only · ${status.model}` : "Agent offline"}
-          </p>
+      <header className="flex items-center gap-3 border-b border-zinc-800 px-4 py-3.5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-zinc-700 bg-zinc-950">
+          <Logo size={20} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">SOC Buddy / Assistant</p>
+          <h2 className="mt-0.5 truncate text-[15px] font-semibold tracking-tight">A second pair of eyes on the queue.</h2>
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => {
-              setChatId(crypto.randomUUID());
-              setTab("chat");
-            }}
-            className="rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
-            title="Start a new conversation"
-          >
-            New
-          </button>
-          <button
-            onClick={onToggle}
-            aria-label="Close assistant"
-            title="Close (a)"
-            className="rounded px-2 py-1 text-zinc-500 hover:bg-zinc-900 hover:text-zinc-100"
-          >
-            ✕
-          </button>
-        </div>
+        <button
+          onClick={() => {
+            setChatId(crypto.randomUUID());
+            setTab("chat");
+          }}
+          aria-label="Start a new conversation"
+          title="New conversation"
+          className="flex h-8 w-8 items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 2.64-6.36" />
+            <path d="M3 3v6h6" />
+          </svg>
+        </button>
+        <button
+          onClick={onToggle}
+          aria-label="Minimise assistant"
+          title="Minimise (a)"
+          className="flex h-8 w-8 items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
       </header>
 
-      <nav aria-label="Assistant views" className="flex gap-5 border-b border-zinc-900 px-4">
+      <nav aria-label="Assistant views" className="flex gap-4 border-b border-zinc-800 px-4">
         {(["chat", "audit"] as const).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
             aria-current={tab === t ? "page" : undefined}
-            className={`-mb-px border-b-2 py-2 text-xs ${tab === t ? "border-zinc-100 text-zinc-100" : "border-transparent text-zinc-400 hover:text-zinc-200"}`}
+            className={`-mb-px border-b py-2 font-mono text-[10px] uppercase tracking-[0.12em] ${tab === t ? "border-zinc-200 text-zinc-200" : "border-transparent text-zinc-500 hover:text-zinc-300"}`}
           >
             {t === "chat" ? "Conversation" : "Audit log"}
           </button>
@@ -128,13 +133,30 @@ function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void;
       ) : analyst === null ? (
         <SignIn onSignedIn={setAnalyst} />
       ) : tab === "chat" ? (
-        <Conversation key={chatId} chatId={chatId} focus={focus} inputRef={inputRef} analyst={analyst} onSignOut={() => setAnalyst(null)} />
+        <Conversation
+          key={chatId}
+          chatId={chatId}
+          focus={focus}
+          inputRef={inputRef}
+          analyst={analyst}
+          status={status}
+          onSignOut={() => setAnalyst(null)}
+        />
       ) : (
         <AuditLog chatId={chatId} />
       )}
     </aside>
   );
 }
+
+/** Small mono label above each message, as in the rest of SOC Buddy's section titles. */
+const Eyebrow = ({ children }: { children: React.ReactNode }) => (
+  <p className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">{children}</p>
+);
+
+const Spinner = () => (
+  <span aria-hidden className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-zinc-600 border-t-sky-300" />
+);
 
 // ── Sign in ─────────────────────────────────────────────────────────────────
 
@@ -199,12 +221,14 @@ function Conversation({
   focus,
   inputRef,
   analyst,
+  status: agent,
   onSignOut,
 }: {
   chatId: string;
   focus: string | null;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   analyst: string;
+  status: Status | null;
   onSignOut: () => void;
 }) {
   const { messages, sendMessage, status, error, stop, regenerate, clearError } = useChat({
@@ -236,7 +260,7 @@ function Conversation({
 
   return (
     <>
-      <div ref={scroller} className="flex-1 space-y-4 overflow-y-auto px-4 py-4" aria-live="polite">
+      <div ref={scroller} className="flex-1 space-y-5 overflow-y-auto px-5 py-5" aria-live="polite">
         {messages.length === 0 && (
           <div className="space-y-3">
             <p className="text-zinc-400">
@@ -248,7 +272,7 @@ function Conversation({
                 <button
                   key={s}
                   onClick={() => send(s)}
-                  className="rounded border border-zinc-800 px-2.5 py-1 text-left text-xs text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
+                  className="rounded-md border border-zinc-700/70 px-3 py-1.5 text-left text-xs text-zinc-300 hover:border-zinc-500 hover:bg-zinc-800/50 hover:text-zinc-100"
                 >
                   {s}
                 </button>
@@ -259,7 +283,11 @@ function Conversation({
         {messages.map((m) => (
           <Message key={m.id} m={m} />
         ))}
-        {status === "submitted" && <p className="animate-pulse text-xs text-zinc-500">Thinking…</p>}
+        {status === "submitted" && (
+          <p className="flex items-center gap-2.5 text-xs text-zinc-400">
+            <Spinner /> Thinking…
+          </p>
+        )}
         {failure && (
           <div role="alert" className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
             <p>{failure.message}</p>
@@ -287,45 +315,61 @@ function Conversation({
           e.preventDefault();
           send(input);
         }}
-        className="border-t border-zinc-800 p-3"
+        className="border-t border-zinc-800 px-4 pb-3 pt-3"
       >
-        {focus && <p className="mb-1.5 text-[11px] text-zinc-500">Viewing {focus}</p>}
-        <label htmlFor="chat-input" className="sr-only">
-          Ask SOC Buddy
-        </label>
-        <textarea
-          id="chat-input"
-          ref={inputRef}
-          value={input}
-          rows={2}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              send(input);
-            } else if (e.key === "Escape") {
-              e.stopPropagation(); // don't also close the open Insight
-              e.currentTarget.blur();
-            }
-          }}
-          placeholder="Ask about an Insight, a user or a host…"
-          className="w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-3 py-2 text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none"
-        />
-        <div className="mt-1.5 flex items-center justify-between text-[11px] text-zinc-500">
-          <span>
-            <kbd className="font-mono text-zinc-300">Enter</kbd> send · <kbd className="font-mono text-zinc-300">Esc</kbd> leave ·{" "}
-            {analyst}
-          </span>
+        {focus && <p className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">Viewing {focus}</p>}
+        <div className="flex items-stretch gap-2 rounded-md border border-zinc-700 bg-zinc-950 p-1.5 focus-within:border-sky-400/70">
+          <label htmlFor="chat-input" className="sr-only">
+            Ask SOC Buddy
+          </label>
+          <textarea
+            id="chat-input"
+            ref={inputRef}
+            value={input}
+            rows={2}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send(input);
+              } else if (e.key === "Escape") {
+                e.stopPropagation(); // don't also close the open Insight
+                e.currentTarget.blur();
+              }
+            }}
+            placeholder="Ask about an Insight, a user or a host…"
+            className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-zinc-100 placeholder:text-zinc-600 focus:outline-none"
+          />
           {busy ? (
-            <button type="button" onClick={() => void stop()} className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-200 hover:border-zinc-500">
-              Stop
+            <button
+              type="button"
+              onClick={() => void stop()}
+              aria-label="Stop"
+              title="Stop"
+              className="flex w-10 shrink-0 items-center justify-center self-end rounded bg-zinc-100 py-2.5 text-zinc-900 hover:bg-white"
+            >
+              <span aria-hidden className="h-3 w-3 rounded-[2px] bg-zinc-900" />
             </button>
           ) : (
-            <button disabled={!input.trim()} className="rounded bg-zinc-100 px-2.5 py-0.5 font-medium text-zinc-900 disabled:opacity-40">
-              Send
+            <button
+              disabled={!input.trim()}
+              aria-label="Send"
+              title="Send (Enter)"
+              className="flex w-10 shrink-0 items-center justify-center self-end rounded bg-zinc-100 py-2 text-zinc-900 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-500"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 19V5M5 12l7-7 7 7" />
+              </svg>
             </button>
           )}
         </div>
+        <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-[11px] text-zinc-500">
+          <span
+            aria-hidden
+            className={`h-1.5 w-1.5 rounded-full ${agent === null ? "bg-zinc-600" : agent.up ? "bg-emerald-400" : "bg-red-400"}`}
+          />
+          {agent === null ? "Checking agent…" : agent.up ? `Read-only AI assistance · ${agent.model}` : "Agent offline"} · {analyst}
+        </p>
       </form>
     </>
   );
@@ -335,13 +379,15 @@ function Message({ m }: { m: UIMessage }) {
   if (m.role === "user") {
     const text = m.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
     return (
-      <div className="ml-8 rounded-md bg-zinc-800/70 px-3 py-2 text-zinc-100">
+      <div className="ml-10 rounded-md bg-zinc-800/70 px-4 py-3 text-zinc-100">
+        <Eyebrow>You</Eyebrow>
         <p className="whitespace-pre-wrap">{text}</p>
       </div>
     );
   }
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
+      <Eyebrow>SOC Buddy</Eyebrow>
       {m.parts.map((p, n) => {
         if (p.type === "text") {
           return p.text.trim() ? (
@@ -411,9 +457,13 @@ function ToolRow({ part }: { part: ToolPart }) {
     <div className="text-xs">
       <details className="group">
         <summary className="flex cursor-pointer list-none items-center gap-2 text-zinc-400 hover:text-zinc-200">
-          <span aria-hidden className={`w-3 text-center ${failed ? "text-red-400" : running ? "animate-pulse text-sky-400" : "text-emerald-400"}`}>
-            {failed ? "✕" : running ? "●" : "✓"}
-          </span>
+          {running ? (
+            <Spinner />
+          ) : (
+            <span aria-hidden className={`w-3.5 text-center ${failed ? "text-red-400" : "text-emerald-400"}`}>
+              {failed ? "✕" : "✓"}
+            </span>
+          )}
           <span>
             {label}
             {running ? "…" : ""}
@@ -422,7 +472,7 @@ function ToolRow({ part }: { part: ToolPart }) {
             ▸
           </span>
         </summary>
-        <div className="ml-5 mt-1 space-y-1 rounded border border-zinc-800 bg-zinc-900/50 p-2 font-mono text-[11px] text-zinc-400">
+        <div className="ml-6 mt-1.5 space-y-1 rounded border border-zinc-800 bg-zinc-950/60 p-2 font-mono text-[11px] text-zinc-400">
           <div>
             <span className="text-zinc-500">tool</span> {name} <span className="text-zinc-500">input</span> {JSON.stringify(part.input ?? {})}
           </div>

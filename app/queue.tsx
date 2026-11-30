@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { InsightRow, Verdict } from "@/lib/sumo";
-import { CHAT_WIDTH, ChatPanel } from "./chat";
+import { CHAT_OFFSET, ChatPanel } from "./chat";
 import { Flyout } from "./flyout";
 import { ago, isTyping, Logo, verdictLabel } from "./ui";
 
@@ -58,9 +58,9 @@ export default function Queue() {
   const [loadedAt, setLoadedAt] = useState(0);
   const [chatOpen, setChatOpen] = useState(false);
   const toggleChat = useCallback(() => setChatOpen((o) => !o), []);
-  // The review flyout sits to the left of the assistant panel when both are open.
+  // The assistant floats over the queue; the review flyout sits to its left when both are open.
   useEffect(() => {
-    document.documentElement.style.setProperty("--chat-w", chatOpen ? `${CHAT_WIDTH}px` : "0px");
+    document.documentElement.style.setProperty("--chat-w", chatOpen ? `${CHAT_OFFSET}px` : "0px");
   }, [chatOpen]);
 
   const load = useCallback(() => {
@@ -133,10 +133,7 @@ export default function Queue() {
   }, [rows, openId, cursor, load]);
 
   return (
-    <div
-      className="min-h-screen bg-zinc-950 text-sm text-zinc-100 transition-[padding] duration-150"
-      style={{ paddingRight: chatOpen ? CHAT_WIDTH : 0 }}
-    >
+    <div className="min-h-screen bg-zinc-950 text-sm text-zinc-100">
       <div className="mx-auto max-w-6xl px-6 md:px-8">
         <header className="flex items-center justify-between gap-4 py-5">
           <h1 className="flex items-center gap-2.5 text-[15px] font-semibold tracking-tight">
