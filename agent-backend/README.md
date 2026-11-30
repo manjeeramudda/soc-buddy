@@ -47,8 +47,8 @@ All backend endpoints except `/health` require `Authorization: Bearer <AGENT_SER
 | Method + path | Request | Response |
 |---|---|---|
 | `GET /health` | none | `{ok: true, model, provider}` |
-| `POST /chat` | Header `x-soc-analyst: <name>` (set by the app from the session). Body `{id, messages: UIMessage[], focus?: "INSIGHT-12"}`: `id` is the conversation ID; `focus` is the Insight open in the UI. | An AI SDK **UI message stream** (SSE, `x-vercel-ai-ui-message-stream: v1`): text deltas, `tool-input-*` and `tool-output-*` parts, `finish`. |
-| `GET /audit?limit=200&chatId=` | none | `{events: AuditEvent[]}`, newest first |
+| `POST /chat` | Headers `x-soc-analyst: <name>` (from the session) and, for an Insight-scoped chat, `x-soc-insight-id: <uuid>` + `x-soc-insight: INSIGHT-12`, set by the app **after** its access check. Body `{id, messages: UIMessage[]}`: `id` is the conversation (thread) ID. Scope in the body is ignored. | An AI SDK **UI message stream** (SSE, `x-vercel-ai-ui-message-stream: v1`): text deltas, `tool-input-*` and `tool-output-*` parts, `finish`. |
+| `GET /audit?limit=200&chatId=&insightId=` | none | `{events: AuditEvent[]}`, newest first; filter by thread or scoped Insight |
 
 Errors:
 - **Before streaming:** JSON `{error}` with 400 (bad request), 401 (token), 413 (too large) or 500.
@@ -65,7 +65,7 @@ All require the service token (`lib/service.ts`). None of them can comment, cont
 |---|---|---|
 | `GET /api/agent/insights` | `{insights: QueueRow[]}`: the queue with Sumo verdicts, recommended severity and comment counts | `listInsights`, `getEntityActivity`, `correlateInsights` |
 | `GET /api/agent/insights/{id}` | `{insight, triage, comments, sumoUrl, containment}`: same as the UI's review panel | `getInsight`, `assessSeverity`, `correlateInsights`, `getEntityActivity` |
-| `POST /api/agent/insights/{id}/summary` | The cached SOC Buddy summary (`lib/explain.ts`). Never regenerates. | `getSummary` |
+| `POST /api/agent/insights/{id}/summary` | The SOC Buddy summary (`lib/explain.ts`). Never regenerates. `{cachedOnly: true}` returns the cached one or `null` without a model call. | `getSummary`, scope loading |
 | `GET /api/agent/insights/{id}/handoff` | `{note, summarySource}`: the same note as "Copy handoff note" | `draftHandoffNote` |
 | `POST /api/agent/context` `{kind, value}` | soc-enrichment lookup: user, asset, changes or intel | `lookupCompanyContext` |
 
@@ -73,10 +73,29 @@ All require the service token (`lib/service.ts`). None of them can comment, cont
 
 | Method + path | Notes |
 |---|---|
-| `POST /api/chat` | Checks the signed session cookie, issuing it for the local analyst if missing (`ensureSession()` in `lib/session.ts`). Forwards to `/chat` with the analyst name. 503 `backend_unreachable` (`retryable: true`) when the backend is down. |
+| `POST /api/chat` | Body `{id, messages, insightId?}`: the browser sends only an Insight ID (readable or UUID), never Insight data. The app checks the analyst can access it (`lib/access.ts`: it must be in the queue SOC Buddy shows them and not in `SOC_DENY_INSIGHTS`); otherwise 403 `insight_forbidden` (400 `bad_insight_id` if malformed) and nothing reaches the agent. Checks the signed session cookie, issuing it for the local analyst if missing (`ensureSession()` in `lib/session.ts`). Forwards to `/chat` with the analyst name. 503 `backend_unreachable` (`retryable: true`) when the backend is down. |
 | `GET /api/chat/audit` | Same session check. Proxies `/audit`. |
 | `GET /api/chat/status` | `{up, model}` for the panel header. |
 | `GET /api/session` | `{analyst}`. Issues the HMAC-signed httpOnly session cookie (`SESSION_SECRET`, 12 h) for the local analyst if there isn't one. No sign-in form: SOC Buddy runs on the analyst's own laptop; a real identity provider replaces this when hosted. |
+
+## Insight-scoped chat (Part 2)
+
+- **One panel for the whole app** (`app/assistant.tsx`). "Ask about this Insight" on the Next up card, on each queue row (on hover, focus or when highlighted) and in the review flyout opens it scoped to that Insight. In the queue, `a` asks about the highlighted or open Insight and `Shift+A` about the whole queue.
+- **Threads.** Asking about a different Insight starts a fresh thread. Earlier threads stay in the panel's **History** tab, each with its own messages. The context chip (`INSIGHT-2 · jchen · Credential Access`) has an × that returns the thread to the whole queue.
+- **Scope loading** (`src/scope.ts`). For a scoped turn, the backend loads the Insight through the app API (signals with entities and record text, Sumo triage, MITRE, the cached summary) and adds it to the instructions inside `<untrusted_alert_data>`. The analyst pastes nothing.
+- **Audit.** Every event in a scoped turn carries `insightId`.
+
+## Generative UI (view tools)
+
+`src/views.ts` adds three read-only tools whose output is structured data. The panel renders it as SOC Buddy components (`app/chat-views.tsx`), and the model gets a compact, delimited copy (`toModelOutput`):
+
+| Tool | Renders | Refine with |
+|---|---|---|
+| `showTriageCard` | Verdict, confidence, original → recommended severity, SOC Buddy's read (the model's `assessment`), Sumo's reasoning, stages, MITRE, an instruction-like-text warning | n/a |
+| `showAttackTimeline` | Signals in time order with stage, record text and entities, for one Insight or across Insights naming an entity | `lastMinutes` / `lastHours` (counted back from the latest event), `stage`, `entity` |
+| `showEntityTable` | Users, hosts and IPs with role, signal counts, last seen, and company context or threat intel | `type`, `entity` |
+
+The data in each view comes from code, not the model. For the local 8B model, obvious requests ("timeline", "IOCs", "why is this critical?" in a scoped chat, or "only…/last N…" after a view) open with the matching view (`routeView`). A duration the analyst typed ("last 5 minutes") is parsed by code and wins over the model's own unit conversion.
 
 ## Tools (Tier 1, read-only)
 
