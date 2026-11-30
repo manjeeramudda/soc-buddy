@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { InsightRow, Verdict } from "@/lib/sumo";
+import { AskButton, AssistantProvider, scopeOf, useAssistant } from "./assistant";
 import { CHAT_OFFSET, ChatPanel } from "./chat";
 import { Flyout } from "./flyout";
 import { ago, isTyping, Logo, verdictLabel } from "./ui";
@@ -21,7 +22,8 @@ const SHORTCUTS: [string, string][] = [
   ["Esc", "close the insight"],
   ["1 / 2 / 3", "Awaiting review / Reviewed / All"],
   ["r", "refresh from Sumo"],
-  ["a", "open or close Ask SOC Buddy (the assistant)"],
+  ["a", "ask SOC Buddy about the highlighted or open insight (opens the whole-queue chat when none is)"],
+  ["A", "ask SOC Buddy about the whole queue"],
   ["?", "show or hide these shortcuts"],
 ];
 
@@ -50,14 +52,29 @@ type Filter = (typeof FILTERS)[number];
 
 const matches = (f: Filter, i: QueueRow) => f === "All" || (f === "Reviewed" ? i.commentCount > 0 : i.commentCount === 0);
 
-export default function Queue() {
+/** Highest severity Sumo's AI recommends first (falling back to the Insight's own), then newest. Awaiting review before reviewed. */
+const byQueueOrder = (a: QueueRow, b: QueueRow) =>
+  Number(a.commentCount > 0) - Number(b.commentCount > 0) ||
+  rank(b.recommendedSeverity ?? b.severity) - rank(a.recommendedSeverity ?? a.severity) ||
+  b.created.localeCompare(a.created);
+
+/** One assistant for the whole page: the queue, the review flyout and the pop-up share it. */
+export default function Home() {
+  return (
+    <AssistantProvider>
+      <Queue />
+    </AssistantProvider>
+  );
+}
+
+function Queue() {
   const [data, setData] = useState<QueueData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("Awaiting review");
   const [openId, setOpenId] = useState<string | null>(null);
   const [loadedAt, setLoadedAt] = useState(0);
-  const [chatOpen, setChatOpen] = useState(false);
-  const toggleChat = useCallback(() => setChatOpen((o) => !o), []);
+  const assistant = useAssistant();
+  const chatOpen = assistant.open;
   // The assistant floats over the queue; the review flyout sits to its left when both are open.
   useEffect(() => {
     document.documentElement.style.setProperty("--chat-w", chatOpen ? `${CHAT_OFFSET}px` : "0px");
@@ -82,14 +99,7 @@ export default function Queue() {
   // Insight's own), then newest.
   const rows = useMemo(
     () =>
-      insights
-        .filter((i) => matches(filter, i))
-        .toSorted(
-          (a, b) =>
-            Number(a.commentCount > 0) - Number(b.commentCount > 0) ||
-            rank(b.recommendedSeverity ?? b.severity) - rank(a.recommendedSeverity ?? a.severity) ||
-            b.created.localeCompare(a.created),
-        ),
+      insights.filter((i) => matches(filter, i)).toSorted(byQueueOrder),
     [insights, filter],
   );
   const openCount = insights.filter((i) => i.status !== "Closed").length;
@@ -97,6 +107,8 @@ export default function Queue() {
   const verdictCounts = VERDICTS.map((x) => ({ ...x, n: insights.filter((i) => i.verdict === x.v).length }));
   const triaged = verdictCounts.reduce((s, x) => s + x.n, 0);
   const open = insights.find((i) => i.id === openId) ?? null;
+  // Next up: the top of the awaiting-review queue.
+  const nextUp = useMemo(() => insights.filter((i) => i.commentCount === 0).toSorted(byQueueOrder)[0] ?? null, [insights]);
 
   // Keyboard triage. The highlighted row is `cursor`; with an Insight open,
   // j/k step straight to the next or previous one.
@@ -105,6 +117,18 @@ export default function Queue() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e)) return;
+      // a: ask about the open or highlighted Insight (again: close); A: the whole queue.
+      if (e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        const wholeQueue = e.key === "A" || e.shiftKey;
+        const target = wholeQueue ? null : (open ?? rows[cursor] ?? null);
+        const scoped = assistant.active?.scope?.readableId ?? null;
+        if (assistant.open && scoped === (target?.readableId ?? null)) assistant.close();
+        else if (target) assistant.askAbout(scopeOf(target));
+        else if (wholeQueue) assistant.askAbout(null);
+        else assistant.toggle();
+        return;
+      }
       const step = e.key === "j" ? 1 : e.key === "k" ? -1 : 0;
       if (step && rows.length) {
         e.preventDefault();
@@ -130,7 +154,7 @@ export default function Queue() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [rows, openId, cursor, load]);
+  }, [rows, openId, open, cursor, load, assistant]);
 
   return (
     <div className="min-h-screen bg-zinc-950 text-sm text-zinc-100">
@@ -191,7 +215,7 @@ export default function Queue() {
           </div>
         )}
 
-        <section className="pb-7 pt-8">
+        <section className="flex flex-wrap items-end justify-between gap-6 pb-7 pt-8">
           <div>
             <div className="text-xs text-zinc-400">Awaiting review</div>
             <div className="mt-1.5 flex items-baseline gap-3">
@@ -199,6 +223,32 @@ export default function Queue() {
               {data && <span className="text-zinc-400">of {openCount} open insights</span>}
             </div>
           </div>
+          {nextUp && (
+            <div className="w-full max-w-md rounded-lg border border-zinc-800 bg-zinc-900/40 px-4 py-3" aria-label="Next up">
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">Next up</span>
+                <span className="font-mono text-[11px] text-zinc-500">{nextUp.readableId}</span>
+              </div>
+              <p className="mt-1 truncate text-zinc-100">{nextUp.name}</p>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                <span className="font-mono">{nextUp.entity.value}</span> ·{" "}
+                <span className={`font-semibold ${SEVERITY_TEXT[nextUp.recommendedSeverity ?? nextUp.severity] ?? "text-zinc-300"}`}>
+                  {nextUp.recommendedSeverity ?? nextUp.severity}
+                </span>{" "}
+                · {verdictLabel(nextUp.verdict)}
+                {nextUp.confidence !== null && ` ${Math.round(nextUp.confidence * 100)}%`}
+              </p>
+              <div className="mt-3 flex gap-2">
+                <button
+                  onClick={() => setOpenId(nextUp.id)}
+                  className="inline-flex h-8 items-center rounded-md bg-zinc-100 px-3 text-[13px] font-medium text-zinc-900 hover:bg-white"
+                >
+                  Review
+                </button>
+                <AskButton row={nextUp} />
+              </div>
+            </div>
+          )}
         </section>
 
         <div className="flex flex-wrap items-center justify-between gap-x-6 border-b border-zinc-900">
@@ -266,10 +316,10 @@ export default function Queue() {
                       setCursor(n);
                       setOpenId(i.id);
                     }}
-                    className={`cursor-pointer border-t border-zinc-900 hover:bg-zinc-900/50 ${openId === i.id || cursor === n ? "bg-zinc-900/50" : ""} ${cursor === n ? "shadow-[inset_2px_0_0_#38bdf8]" : ""}`}
+                    className={`group cursor-pointer border-t border-zinc-900 hover:bg-zinc-900/50 ${openId === i.id || cursor === n ? "bg-zinc-900/50" : ""} ${cursor === n ? "shadow-[inset_2px_0_0_#38bdf8]" : ""}`}
                   >
                     <td className="py-4 pr-4">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 pr-2">
                         <span
                           aria-hidden
                           className={`h-1.5 w-1.5 shrink-0 rounded-full ${awaitingReview ? "bg-sky-400" : "bg-zinc-700"}`}
@@ -289,6 +339,12 @@ export default function Queue() {
                             {awaitingReview ? "awaiting review" : `${i.commentCount} comment${i.commentCount === 1 ? "" : "s"}`}
                           </div>
                         </div>
+                        {/* Shown on hover, keyboard focus, or when the row is highlighted; beside the name so the assistant pop-up never covers it. */}
+                        <AskButton
+                          row={i}
+                          compact
+                          className={`ml-auto shrink-0 ${cursor === n ? "opacity-100" : "opacity-0"} group-focus-within:opacity-100 group-hover:opacity-100 focus:opacity-100`}
+                        />
                       </div>
                     </td>
                     <td className="px-4 py-4 font-mono text-[13px] text-zinc-300">{i.entity.value}</td>
@@ -351,7 +407,7 @@ export default function Queue() {
         />
       )}
 
-      <ChatPanel open={chatOpen} onToggle={toggleChat} focus={open?.readableId ?? null} />
+      <ChatPanel reviewing={!!open} />
     </div>
   );
 }

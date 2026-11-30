@@ -13,6 +13,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ContainmentOption } from "@/lib/actions";
 import type { Explanation } from "@/lib/explain";
 import type { Comment, InsightDetail, Triage } from "@/lib/sumo";
+import { AskButton } from "./assistant";
 import type { QueueRow } from "./queue";
 import { mitreLabel } from "@/lib/glossary";
 import { handoffNote } from "@/lib/handoff";
@@ -98,9 +99,12 @@ export function Flyout({ row, onClose, onChanged }: { row: QueueRow; onClose: ()
                 <span className="font-mono">{row.entity.value}</span> · {row.entity.type}
               </div>
             </div>
-            <button onClick={onClose} className="text-zinc-500 hover:text-zinc-200" aria-label="Close">
-              ✕
-            </button>
+            <div className="flex shrink-0 items-center gap-3">
+              <AskButton row={row} />
+              <button onClick={onClose} className="text-zinc-500 hover:text-zinc-200" aria-label="Close">
+                ✕
+              </button>
+            </div>
           </div>
         </div>
 
