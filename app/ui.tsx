@@ -2,6 +2,7 @@
 import { useId } from "react";
 import { decode } from "@/lib/glossary";
 import type { Verdict } from "@/lib/sumo";
+import { verdictLabel } from "@/lib/verdict";
 
 /**
  * Text with security jargon underlined. Hover or focus a term for a one-line
@@ -63,17 +64,7 @@ export const VERDICT_TONE: Record<string, string> = {
   IN_PROGRESS: "text-sky-300",
 };
 
-const VERDICT_LABEL: Record<string, string> = {
-  MALICIOUS: "Malicious",
-  SUSPICIOUS: "Suspicious",
-  BENIGN: "Benign",
-  INCONCLUSIVE: "Inconclusive",
-  IN_PROGRESS: "Sumo is triaging",
-  NOT_STARTED: "Not triaged",
-  ERROR: "Triage error",
-};
-
-export const verdictLabel = (v: Verdict | string | null) => (v ? (VERDICT_LABEL[v] ?? v) : "Not triaged");
+export { verdictLabel };
 
 export function SeverityBadge({ s }: { s: string }) {
   return (

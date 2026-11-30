@@ -15,7 +15,8 @@ import type { Explanation } from "@/lib/explain";
 import type { Comment, InsightDetail, Triage } from "@/lib/sumo";
 import type { QueueRow } from "./queue";
 import { mitreLabel } from "@/lib/glossary";
-import { Decode, fmtTime, isTyping, SectionTitle, SeverityBadge, Term, VERDICT_TONE, VerdictText, verdictLabel } from "./ui";
+import { handoffNote } from "@/lib/handoff";
+import { Decode, fmtTime, isTyping, SectionTitle, SeverityBadge, Term, VERDICT_TONE, VerdictText } from "./ui";
 
 type Detail = {
   insight: InsightDetail;
@@ -502,31 +503,6 @@ type ContainResult = {
   commentError?: string;
 };
 
-/**
- * A plain-text summary to paste into Slack, a ticket or a shift handoff.
- * Built from what's already on screen; no model call.
- */
-function handoffNote(row: QueueRow, detail: Detail, exp: Explanation | null) {
-  const t = detail.triage;
-  const sev = t?.recommendedSeverity && t.recommendedSeverity !== row.severity
-    ? `${t.recommendedSeverity} (Sumo AI, was ${row.severity})`
-    : row.severity;
-  const actions = detail.comments.filter((c) => c.body.startsWith("[SOC Buddy]")).map((c) => c.body.split("\n")[0]);
-  return [
-    `*${row.readableId} · ${row.name}*`,
-    `Entity: ${row.entity.value} (${row.entity.type})`,
-    `Sumo AI verdict: ${verdictLabel(t?.verdict ?? null)} · severity ${sev}${row.confidence !== null ? ` · confidence ${Math.round(row.confidence * 100)}%` : ""}`,
-    "",
-    ...(exp ? [`Summary: ${exp.text}`] : []),
-    ...(t?.keyEvidence.length
-      ? ["", "Key evidence:", ...t.keyEvidence.slice(0, 3).map((e) => `- ${stripTicks(e.title)}`)]
-      : []),
-    ...(actions.length ? ["", "Actions taken:", ...actions.map((a) => `- ${a}`)] : []),
-    "",
-    `Open in Sumo: ${detail.sumoUrl}`,
-  ].join("\n");
-}
-
 function CopyHandoff({ text }: { text: () => string }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const copy = () => {
@@ -652,7 +628,7 @@ function Footer({
           </span>
         )}
         <span className="ml-auto" />
-        <CopyHandoff text={() => handoffNote(row, detail, explanation)} />
+        <CopyHandoff text={() => handoffNote(row, detail, explanation?.text ?? null)} />
         <a
           href={detail.sumoUrl}
           target="_blank"
