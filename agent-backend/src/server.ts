@@ -17,6 +17,7 @@ import { createAgent, errorText } from "./agent.ts";
 import { audit, readAudit } from "./audit.ts";
 import { config, modelLabel } from "./config.ts";
 import { classify, encodeFailure, isToolError } from "./errors.ts";
+import { loadScopeContext, routeView, type Scope } from "./scope.ts";
 
 const app = new Hono();
 
@@ -37,8 +38,14 @@ app.post("/chat", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
   const analyst = (c.req.header("x-soc-analyst") ?? "").replace(/[^\w.@ -]/g, "").slice(0, 64);
   if (!analyst) return c.json({ error: "x-soc-analyst header is required" }, 400);
 
-  const body = (await c.req.json().catch(() => null)) as { id?: string; messages?: unknown; focus?: unknown } | null;
-  const focus = typeof body?.focus === "string" && /^INSIGHT-\d{1,8}$/.test(body.focus) ? body.focus : undefined;
+  // Insight scope comes only from the app's headers, set after it checked the
+  // analyst can access that Insight. Anything in the body is ignored.
+  const scopeId = c.req.header("x-soc-insight-id") ?? "";
+  const scopeRef = c.req.header("x-soc-insight") ?? "";
+  const scope: Scope | undefined =
+    /^[0-9a-f-]{20,64}$/i.test(scopeId) && /^INSIGHT-\d{1,8}$/.test(scopeRef) ? { id: scopeId, readableId: scopeRef } : undefined;
+
+  const body = (await c.req.json().catch(() => null)) as { id?: string; messages?: unknown } | null;
   const chatId = String(body?.id ?? "unknown").slice(0, 64);
   const parsed = await safeValidateUIMessages<UIMessage>({ messages: body?.messages });
   if (!parsed.success) return c.json({ error: `Invalid messages: ${parsed.error.message}` }, 400);
@@ -47,15 +54,27 @@ app.post("/chat", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
 
   const last = messages.at(-1);
   const question = last?.parts.map((p) => (p.type === "text" ? p.text : "")).join("").slice(0, 2000);
-  void audit({ type: "chat_start", analyst, chatId, question, model: modelLabel() });
+  const insightId = scope?.readableId;
+  void audit({ type: "chat_start", analyst, chatId, insightId, question, model: modelLabel() });
   const t0 = Date.now();
 
+  let scopeText: string | undefined;
+  if (scope) {
+    try {
+      scopeText = (await loadScopeContext(scope)).text;
+    } catch (err) {
+      const f = classify(err);
+      void audit({ type: "chat_error", analyst, chatId, insightId, error: `${f.code}: ${f.message}`, model: modelLabel() });
+      return c.json({ error: `Couldn't load ${scope.readableId}: ${f.message}`, retryable: f.retryable }, 502);
+    }
+  }
+
   return createAgentUIStreamResponse({
-    agent: createAgent({ analyst, chatId, focus }),
+    agent: createAgent({ analyst, chatId, scope, scopeText, route: routeView(messages, !!scope) }),
     uiMessages: messages,
     abortSignal: c.req.raw.signal,
     onFinish: () => {
-      void audit({ type: "chat_end", analyst, chatId, ms: Date.now() - t0, model: modelLabel() });
+      void audit({ type: "chat_end", analyst, chatId, insightId, ms: Date.now() - t0, model: modelLabel() });
     },
     // Called for stream errors and for failed tool calls. A tool failure goes
     // back to the model as plain text so it can correct itself (and to the
@@ -64,7 +83,7 @@ app.post("/chat", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
       if (isToolError(err)) return errorText(err).slice(0, 600); // audited by the agent's onStepEnd
       const f = classify(err);
       console.error(`[agent] ${f.code}: ${errorText(err)}`);
-      void audit({ type: "chat_error", analyst, chatId, error: `${f.code}: ${f.message}`, model: modelLabel() });
+      void audit({ type: "chat_error", analyst, chatId, insightId, error: `${f.code}: ${f.message}`, model: modelLabel() });
       return encodeFailure(f);
     },
   });
@@ -72,7 +91,7 @@ app.post("/chat", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
 
 app.get("/audit", async (c) => {
   const limit = Math.min(1000, Math.max(1, Number(c.req.query("limit") ?? 200) || 200));
-  return c.json({ events: await readAudit(limit, c.req.query("chatId") || undefined) });
+  return c.json({ events: await readAudit(limit, c.req.query("chatId") || undefined, c.req.query("insightId") || undefined) });
 });
 
 app.onError((err, c) => {

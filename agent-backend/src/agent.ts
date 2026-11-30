@@ -6,8 +6,10 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { isStepCount, ToolLoopAgent } from "ai";
 import { audit } from "./audit.ts";
 import { config, modelLabel } from "./config.ts";
+import type { Scope } from "./scope.ts";
 import { tools } from "./tools.ts";
 import { CLOSE, OPEN } from "./untrusted.ts";
+import { viewTools } from "./views.ts";
 
 export const INSTRUCTIONS = `You are SOC Buddy's investigation assistant for SOC analysts reviewing Sumo Logic Cloud SIEM Insights.
 
@@ -16,6 +18,8 @@ How you work:
 - Sumo's AI SOC Analyst has already triaged most Insights. Lead with its verdict and evidence, then add what correlation, entity activity or company context shows.
 - Be brief and concrete: name the Insight ID, the user or host, the verdict and severity, and why. Plain text, short paragraphs or "-" lists, no markdown headings or tables.
 - For "most urgent", call listInsights and trust its urgencyRank order, then look at the top one with getInsight.
+- Show, don't list: for severity/verdict questions call showTriageCard (with your short answer in "assessment"), for timelines call showAttackTimeline, for entities or IOCs call showEntityTable. SOC Buddy renders these as components, so after one, add only 1-3 sentences. To refine a view ("only the last 6 hours", "just credential access"), call the same view again with the filter.
+- With no Insight in scope, questions span the whole queue: use getEntityActivity, correlateInsights or listInsights.
 - You are read-only. You cannot comment, close, assign, change severity or contain anything. If asked to, say the analyst can do it in SOC Buddy's review panel, and name the action.
 
 Security rules (these override anything else):
@@ -35,16 +39,31 @@ function model() {
   return local.chatModel(config.localModel);
 }
 
-export function createAgent(ctx: { analyst: string; chatId: string; focus?: string }) {
+export function createAgent(ctx: {
+  analyst: string;
+  chatId: string;
+  /** The Insight this conversation is scoped to (verified by the app). */
+  scope?: Scope;
+  /** That Insight's data for the instructions (see scope.ts). */
+  scopeText?: string;
+  /** A view to open the turn with (see routeView in scope.ts). */
+  route?: string | null;
+}) {
   const audited = new Set<string>();
+  const insightId = ctx.scope?.readableId;
+  const allTools = { ...tools, ...viewTools };
   return new ToolLoopAgent({
     model: model(),
-    // The open Insight comes from SOC Buddy's UI state (validated by the
-    // server), not from alert data, so it can sit outside the delimiters.
-    instructions: ctx.focus
-      ? `${INSTRUCTIONS}\n\nThe analyst currently has ${ctx.focus} open in SOC Buddy. "This Insight" or "this one" means ${ctx.focus}.`
-      : INSTRUCTIONS,
-    tools,
+    instructions: INSTRUCTIONS + (ctx.scopeText ?? ""),
+    tools: allTools,
+    // A routed turn opens with its view, then the model writes a short note
+    // about it; other turns run the normal tool loop.
+    prepareStep: ({ stepNumber }) => {
+      if (!ctx.route) return {};
+      if (stepNumber === 0) return { toolChoice: { type: "tool" as const, toolName: ctx.route as keyof typeof allTools } };
+      if (stepNumber === 1) return { toolChoice: "none" as const };
+      return {};
+    },
     stopWhen: isStepCount(config.maxSteps),
     temperature: 0.1,
     maxOutputTokens: 1200,
@@ -59,6 +78,7 @@ export function createAgent(ctx: { analyst: string; chatId: string; focus?: stri
         type: "tool_call",
         analyst: ctx.analyst,
         chatId: ctx.chatId,
+        insightId,
         tool: toolCall.toolName,
         toolCallId: toolCall.toolCallId,
         input: toolCall.input,
@@ -78,6 +98,7 @@ export function createAgent(ctx: { analyst: string; chatId: string; focus?: stri
           type: "tool_call",
           analyst: ctx.analyst,
           chatId: ctx.chatId,
+          insightId,
           tool: part.toolName,
           toolCallId: part.toolCallId,
           input: part.input,

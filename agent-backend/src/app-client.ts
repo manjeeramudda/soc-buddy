@@ -110,7 +110,9 @@ export type Summary = { text: string; source: "model" | "sumo"; model: string; c
 export const app = {
   queue: () => cached("queue", () => call<{ insights: QueueRow[] }>("/insights")).then((r) => r.insights),
   insight: (id: string) => cached(`insight:${id}`, () => call<InsightDetail>(`/insights/${encodeURIComponent(id)}`)),
-  summary: (id: string) => call<Summary>(`/insights/${encodeURIComponent(id)}/summary`, { method: "POST", body: "{}" }),
+  /** cachedOnly: return the cached summary or null, never trigger a model call. */
+  summary: (id: string, cachedOnly = false) =>
+    call<Summary | null>(`/insights/${encodeURIComponent(id)}/summary`, { method: "POST", body: JSON.stringify({ cachedOnly }) }),
   handoff: (id: string) => call<{ note: string; summarySource: string }>(`/insights/${encodeURIComponent(id)}/handoff`),
   context: (kind: string, value: string) =>
     cached(`ctx:${kind}:${value}`, () =>

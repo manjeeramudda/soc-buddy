@@ -218,6 +218,7 @@ export const tools = {
     inputSchema: z.object({ insightId: insightRef }),
     execute: async ({ insightId }) => {
       const s = await app.summary(await resolveInsightId(insightId));
+      if (!s) return { source: "none", note: "No summary available" };
       return { source: s.source === "model" ? `SOC Buddy summary (${s.model}${s.cached ? ", cached" : ""})` : "Sumo's own summary (model unavailable)", ...wrap(s.text) };
     },
   }),

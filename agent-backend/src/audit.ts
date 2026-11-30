@@ -12,6 +12,8 @@ export type AuditEvent = {
   type: "chat_start" | "tool_call" | "chat_end" | "chat_error";
   analyst: string;
   chatId: string;
+  /** The Insight the conversation was scoped to, if any. */
+  insightId?: string;
   tool?: string;
   toolCallId?: string;
   input?: unknown;
@@ -47,7 +49,7 @@ export function audit(e: Omit<AuditEvent, "ts">): Promise<void> {
   return queue;
 }
 
-export async function readAudit(limit = 200, chatId?: string): Promise<AuditEvent[]> {
+export async function readAudit(limit = 200, chatId?: string, insightId?: string): Promise<AuditEvent[]> {
   let text = "";
   try {
     text = await readFile(config.auditFile, "utf8");
@@ -59,7 +61,7 @@ export async function readAudit(limit = 200, chatId?: string): Promise<AuditEven
     if (!line.trim()) continue;
     try {
       const e = JSON.parse(line) as AuditEvent;
-      if (!chatId || e.chatId === chatId) events.push(e);
+      if ((!chatId || e.chatId === chatId) && (!insightId || e.insightId === insightId)) events.push(e);
     } catch {
       // skip a partial line
     }
