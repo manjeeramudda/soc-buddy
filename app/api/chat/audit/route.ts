@@ -1,11 +1,11 @@
 import { connection, type NextRequest } from "next/server";
 import { agentError, backendHeaders, backendUrl, unreachable } from "@/lib/agent-backend";
-import { currentSession } from "@/lib/session";
+import { ensureSession } from "@/lib/session";
 
 /** The agent's audit log (every tool call with input and output), for the chat panel's Audit tab. */
 export async function GET(req: NextRequest) {
   await connection();
-  if (!(await currentSession())) return agentError(401, "not_signed_in", "Sign in to view the audit log.", false);
+  await ensureSession();
   const qs = new URLSearchParams();
   const chatId = req.nextUrl.searchParams.get("chatId");
   if (chatId) qs.set("chatId", chatId);

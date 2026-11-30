@@ -27,7 +27,7 @@ npm run dev                  # http://localhost:3003 (restarts on change); `npm 
 npm run typecheck
 ```
 
-Then run the app as usual (`npm run dev` in the repo root, http://localhost:3002), and press **a** to open the panel.
+Then run the app as usual (`npm run dev` in the repo root, http://localhost:3002). Click **Ask SOC Buddy** in the bottom-right corner, or press **a**, to open the pop-up. There's no sign-in: the app issues the session for the local analyst (`SOC_ANALYST` in the app's `.env.local`, or your OS username).
 
 ### Model
 
@@ -73,10 +73,10 @@ All require the service token (`lib/service.ts`). None of them can comment, cont
 
 | Method + path | Notes |
 |---|---|
-| `POST /api/chat` | Session required (401 `not_signed_in`). Forwards to `/chat` with the analyst name. 503 `backend_unreachable` (`retryable: true`) when the backend is down. |
-| `GET /api/chat/audit` | Session required. Proxies `/audit`. |
+| `POST /api/chat` | Checks the signed session cookie, issuing it for the local analyst if missing (`ensureSession()` in `lib/session.ts`). Forwards to `/chat` with the analyst name. 503 `backend_unreachable` (`retryable: true`) when the backend is down. |
+| `GET /api/chat/audit` | Same session check. Proxies `/audit`. |
 | `GET /api/chat/status` | `{up, model}` for the panel header. |
-| `GET/POST/DELETE /api/session` | Local sign-in: `POST {analyst}` sets an HMAC-signed httpOnly cookie (`SESSION_SECRET`, 12 h). |
+| `GET /api/session` | `{analyst}`. Issues the HMAC-signed httpOnly session cookie (`SESSION_SECRET`, 12 h) for the local analyst if there isn't one. No sign-in form: SOC Buddy runs on the analyst's own laptop; a real identity provider replaces this when hosted. |
 
 ## Tools (Tier 1, read-only)
 

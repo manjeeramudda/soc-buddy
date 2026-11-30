@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { agentError, backendHeaders, backendUrl, unreachable } from "@/lib/agent-backend";
-import { currentSession } from "@/lib/session";
+import { ensureSession } from "@/lib/session";
 
 /**
  * The browser's only door to the agent. Checks the analyst's session, then
@@ -8,8 +8,8 @@ import { currentSession } from "@/lib/session";
  * streams the answer straight back.
  */
 export async function POST(req: NextRequest) {
-  const session = await currentSession();
-  if (!session) return agentError(401, "not_signed_in", "Sign in to use the assistant.", false);
+  // Every request carries a signed session; on this laptop it's issued silently.
+  const session = await ensureSession();
 
   const body = await req.text();
   if (body.length > 512 * 1024) return agentError(413, "too_large", "This conversation is too long. Start a new one.", false);

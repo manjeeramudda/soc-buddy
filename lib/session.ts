@@ -1,10 +1,14 @@
 /**
  * Analyst session for the chat: an HMAC-signed, httpOnly cookie holding the
- * analyst's name and an expiry. A minimal local sign-in until SOC Buddy gets
- * a real identity provider; /api/chat refuses requests without a valid one.
+ * analyst's name and an expiry. /api/chat refuses requests without a valid one.
+ *
+ * DECISION: no sign-in form. SOC Buddy runs on the analyst's own laptop, so
+ * the session is issued silently for the local analyst (SOC_ANALYST, or the
+ * OS user). A real identity provider replaces ensureSession() when hosted.
  */
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { userInfo } from "node:os";
 import { cookies } from "next/headers";
 
 export const SESSION_COOKIE = "socbuddy_session";
@@ -46,4 +50,27 @@ export function decodeSession(value: string | undefined): Session | null {
 
 export async function currentSession(): Promise<Session | null> {
   return decodeSession((await cookies()).get(SESSION_COOKIE)?.value);
+}
+
+/** The analyst using this machine: SOC_ANALYST from .env.local, else the OS username. */
+function localAnalyst(): string {
+  const fromEnv = process.env.SOC_ANALYST?.trim();
+  if (validAnalyst(fromEnv)) return fromEnv;
+  let os = "analyst";
+  try {
+    os = userInfo().username;
+  } catch {
+    // no OS user (containers); keep the default
+  }
+  return validAnalyst(os) ? os : "analyst";
+}
+
+/** The current session, issuing one for the local analyst if there's none yet. Route handlers only. */
+export async function ensureSession(): Promise<Session> {
+  const existing = await currentSession();
+  if (existing) return existing;
+  const analyst = localAnalyst();
+  const { value, maxAge } = encodeSession(analyst);
+  (await cookies()).set(SESSION_COOKIE, value, { httpOnly: true, sameSite: "strict", path: "/", maxAge });
+  return { analyst, exp: Math.floor(Date.now() / 1000) + maxAge };
 }

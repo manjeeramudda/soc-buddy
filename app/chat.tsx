@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Ask SOC Buddy: a floating, collapsible window for the read-only
+ * Ask SOC Buddy: a pop-up in the bottom-right corner for the read-only
  * investigation agent. The browser only talks to /api/chat (session-checked);
  * the app forwards to the agent backend. Two tabs: the conversation, and the
  * audit log of every tool call the agent made.
@@ -14,8 +14,8 @@ import { DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Decode, isTyping, Logo } from "./ui";
 
-export const CHAT_WIDTH = 420;
-/** Space the floating window takes from the right edge (width + margins), so the flyout can sit beside it. */
+export const CHAT_WIDTH = 400;
+/** Space the pop-up takes from the right edge (width + margins), so the review flyout can sit beside it. */
 export const CHAT_OFFSET = CHAT_WIDTH + 32;
 
 type Status = { up: boolean; model: string | null };
@@ -37,11 +37,38 @@ export function ChatPanel({ open, onToggle, focus }: { open: boolean; onToggle: 
     return () => window.removeEventListener("keydown", onKey);
   }, [onToggle]);
 
-  return mounted ? <Panel open={open} onToggle={onToggle} focus={focus} /> : null;
+  return (
+    <>
+      {mounted && <Panel open={open} onToggle={onToggle} focus={focus} />}
+      {/* The launcher in the corner: opens the pop-up, and closes it again. */}
+      <button
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-label={open ? "Close Ask SOC Buddy" : "Ask SOC Buddy"}
+        title={open ? "Close (a)" : "Ask SOC Buddy (a)"}
+        className={`fixed right-4 z-30 flex h-11 items-center gap-2 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-100 shadow-xl shadow-black/60 hover:border-zinc-500 ${open || focus ? "w-11 justify-center" : "pl-2 pr-4"} ${focus && !open ? "bottom-24" : "bottom-4"}`}
+      >
+        {/* With an Insight open it turns round and sits above the review's footer buttons. */}
+        {open ? (
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        ) : focus ? (
+          <Logo size={28} />
+        ) : (
+          <>
+            <Logo size={28} />
+            <span className="text-[13px] font-medium">Ask SOC Buddy</span>
+            <kbd className="font-mono text-[11px] text-zinc-500">a</kbd>
+          </>
+        )}
+      </button>
+    </>
+  );
 }
 
 function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void; focus: string | null }) {
-  const [analyst, setAnalyst] = useState<string | null | undefined>(undefined);
+  const [analyst, setAnalyst] = useState<string | null>(null);
   const [tab, setTab] = useState<"chat" | "audit">("chat");
   const [chatId, setChatId] = useState(() => crypto.randomUUID());
   const [status, setStatus] = useState<Status | null>(null);
@@ -49,14 +76,15 @@ function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void;
 
   useEffect(() => {
     if (open) requestAnimationFrame(() => inputRef.current?.focus());
-  }, [open, tab, analyst]);
+  }, [open, tab]);
 
+  // The session is issued silently for the local analyst; this only reads the name for the footer.
   useEffect(() => {
-    if (!open || analyst !== undefined) return;
+    if (!open || analyst) return;
     fetch("/api/session")
       .then((r) => r.json())
       .then((b: { analyst?: string }) => setAnalyst(b.analyst ?? null))
-      .catch(() => setAnalyst(null));
+      .catch(() => {});
   }, [open, analyst]);
 
   // Backend health, while the panel is open.
@@ -73,13 +101,13 @@ function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void;
   }, [open]);
 
   return (
-    // A floating window over the queue, anchored top-right. The review
-    // flyout shifts left of it (--chat-w, set by the queue).
+    // A pop-up above the corner launcher. The review flyout shifts left of
+    // it (--chat-w, set by the queue).
     <aside
       hidden={!open}
       aria-label="Ask SOC Buddy"
-      className="fixed bottom-4 right-4 top-4 z-30 flex flex-col overflow-hidden rounded-lg border border-zinc-700/70 bg-zinc-900 text-sm text-zinc-100 shadow-2xl shadow-black/70"
-      style={{ width: CHAT_WIDTH }}
+      className="fixed bottom-[4.5rem] right-4 z-30 flex flex-col overflow-hidden rounded-lg border border-zinc-700/70 bg-zinc-900 text-sm text-zinc-100 shadow-2xl shadow-black/70"
+      style={{ width: CHAT_WIDTH, height: "min(600px, calc(100vh - 6rem))" }}
     >
       <header className="flex items-center gap-3 border-b border-zinc-800 px-4 py-3.5">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-zinc-700 bg-zinc-950">
@@ -87,7 +115,7 @@ function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void;
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">SOC Buddy / Assistant</p>
-          <h2 className="mt-0.5 truncate text-[15px] font-semibold tracking-tight">A second pair of eyes on the queue.</h2>
+          <h2 className="mt-0.5 truncate text-[15px] font-semibold tracking-tight">Ask about the queue.</h2>
         </div>
         <button
           onClick={() => {
@@ -128,20 +156,8 @@ function Panel({ open, onToggle, focus }: { open: boolean; onToggle: () => void;
         ))}
       </nav>
 
-      {analyst === undefined ? (
-        <p className="p-4 text-zinc-500">Loading…</p>
-      ) : analyst === null ? (
-        <SignIn onSignedIn={setAnalyst} />
-      ) : tab === "chat" ? (
-        <Conversation
-          key={chatId}
-          chatId={chatId}
-          focus={focus}
-          inputRef={inputRef}
-          analyst={analyst}
-          status={status}
-          onSignOut={() => setAnalyst(null)}
-        />
+      {tab === "chat" ? (
+        <Conversation key={chatId} chatId={chatId} focus={focus} inputRef={inputRef} analyst={analyst} status={status} />
       ) : (
         <AuditLog chatId={chatId} />
       )}
@@ -157,43 +173,6 @@ const Eyebrow = ({ children }: { children: React.ReactNode }) => (
 const Spinner = () => (
   <span aria-hidden className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-[1.5px] border-zinc-600 border-t-sky-300" />
 );
-
-// ── Sign in ─────────────────────────────────────────────────────────────────
-
-function SignIn({ onSignedIn }: { onSignedIn: (a: string) => void }) {
-  const [name, setName] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    fetch("/api/session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ analyst: name.trim() }) })
-      .then(async (r) => {
-        const b = await r.json();
-        if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
-        onSignedIn(b.analyst);
-      })
-      .catch((err: Error) => setError(err.message));
-  };
-  return (
-    <form onSubmit={submit} className="space-y-3 p-4">
-      <p className="text-zinc-400">Sign in so the assistant&apos;s tool calls are recorded under your name in the audit log.</p>
-      <label className="block text-xs text-zinc-500" htmlFor="analyst-name">
-        Analyst name
-      </label>
-      <input
-        id="analyst-name"
-        autoFocus
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="e.g. mmudda"
-        className="w-full rounded border border-zinc-800 bg-zinc-900 px-3 py-2 text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none"
-      />
-      {error && <p className="text-xs text-red-300">{error}</p>}
-      <button disabled={!name.trim()} className="rounded bg-zinc-100 px-3 py-1.5 font-medium text-zinc-900 disabled:opacity-40">
-        Sign in
-      </button>
-    </form>
-  );
-}
 
 // ── Conversation ────────────────────────────────────────────────────────────
 
@@ -222,14 +201,12 @@ function Conversation({
   inputRef,
   analyst,
   status: agent,
-  onSignOut,
 }: {
   chatId: string;
   focus: string | null;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
-  analyst: string;
+  analyst: string | null;
   status: Status | null;
-  onSignOut: () => void;
 }) {
   const { messages, sendMessage, status, error, stop, regenerate, clearError } = useChat({
     id: chatId,
@@ -295,11 +272,6 @@ function Conversation({
               {failure.retryable && (
                 <button onClick={() => (clearError(), void regenerate({ body: { focus } }))} className="rounded bg-red-200 px-2 py-0.5 font-medium text-zinc-900">
                   Retry
-                </button>
-              )}
-              {/not_signed_in|Sign in/.test(failure.message) && (
-                <button onClick={onSignOut} className="rounded border border-red-300/40 px-2 py-0.5">
-                  Sign in
                 </button>
               )}
               <button onClick={clearError} className="rounded border border-red-300/40 px-2 py-0.5">
@@ -368,7 +340,8 @@ function Conversation({
             aria-hidden
             className={`h-1.5 w-1.5 rounded-full ${agent === null ? "bg-zinc-600" : agent.up ? "bg-emerald-400" : "bg-red-400"}`}
           />
-          {agent === null ? "Checking agent…" : agent.up ? `Read-only AI assistance · ${agent.model}` : "Agent offline"} · {analyst}
+          {agent === null ? "Checking agent…" : agent.up ? `Read-only AI assistance · ${agent.model}` : "Agent offline"}
+          {analyst && ` · ${analyst}`}
         </p>
       </form>
     </>

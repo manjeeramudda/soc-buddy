@@ -145,14 +145,6 @@ export default function Queue() {
               <span>Updated {new Date(loadedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
             )}
             <button
-              onClick={toggleChat}
-              aria-expanded={chatOpen}
-              title="Ask SOC Buddy (a)"
-              className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 ${chatOpen ? "border-zinc-600 text-zinc-100" : "border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"}`}
-            >
-              Ask <kbd className="font-mono text-[11px] text-zinc-500">a</kbd>
-            </button>
-            <button
               onClick={() => setShowKeys((s) => !s)}
               aria-expanded={showKeys}
               aria-controls="shortcuts"
