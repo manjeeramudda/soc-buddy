@@ -1,0 +1,68 @@
+/**
+ * Append-only audit log: one JSON line per event in data/audit.jsonl.
+ * Every tool call is written with its input and output, who asked, and from
+ * which conversation. The analyst reads it in the chat panel's Audit tab.
+ */
+import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { config } from "./config.ts";
+
+export type AuditEvent = {
+  ts: string;
+  type: "chat_start" | "tool_call" | "chat_end" | "chat_error";
+  analyst: string;
+  chatId: string;
+  tool?: string;
+  toolCallId?: string;
+  input?: unknown;
+  output?: unknown;
+  ok?: boolean;
+  error?: string;
+  ms?: number;
+  model?: string;
+  question?: string;
+};
+
+const MAX_FIELD = 8_000;
+
+/** Large outputs are cut so one log line stays readable; the cut is marked. */
+function clip(v: unknown): unknown {
+  if (v === undefined) return undefined;
+  const s = typeof v === "string" ? v : JSON.stringify(v);
+  if (s.length <= MAX_FIELD) return v;
+  return `${s.slice(0, MAX_FIELD)}… [truncated ${s.length - MAX_FIELD} chars]`;
+}
+
+let ready: Promise<unknown> | undefined;
+// Writes are chained so lines never interleave.
+let queue: Promise<void> = Promise.resolve();
+
+export function audit(e: Omit<AuditEvent, "ts">): Promise<void> {
+  const line = JSON.stringify({ ts: new Date().toISOString(), ...e, input: clip(e.input), output: clip(e.output) }) + "\n";
+  ready ??= mkdir(dirname(config.auditFile), { recursive: true });
+  queue = queue
+    .then(() => ready)
+    .then(() => appendFile(config.auditFile, line, "utf8"))
+    .catch((err) => console.error(`[agent] audit write failed: ${(err as Error).message}`));
+  return queue;
+}
+
+export async function readAudit(limit = 200, chatId?: string): Promise<AuditEvent[]> {
+  let text = "";
+  try {
+    text = await readFile(config.auditFile, "utf8");
+  } catch {
+    return [];
+  }
+  const events: AuditEvent[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const e = JSON.parse(line) as AuditEvent;
+      if (!chatId || e.chatId === chatId) events.push(e);
+    } catch {
+      // skip a partial line
+    }
+  }
+  return events.slice(-limit).reverse();
+}

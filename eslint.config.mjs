@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Cloned reference source (git-ignored) and the agent backend's own deps and data.
+    "reference/**",
+    "agent-backend/node_modules/**",
+    "agent-backend/data/**",
   ]),
 ]);
 

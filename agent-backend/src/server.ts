@@ -1,0 +1,84 @@
+/**
+ * SOC Buddy agent backend. Only the SOC Buddy app calls it, from its server,
+ * with the shared service token; the browser never reaches this port.
+ *
+ *   GET  /health  liveness + which model is configured (no token needed)
+ *   POST /chat    one chat turn, streamed as an AI SDK UI message stream
+ *   GET  /audit   the audit log, newest first
+ *
+ * See README.md for the full contract.
+ */
+import { timingSafeEqual } from "node:crypto";
+import { serve } from "@hono/node-server";
+import { createAgentUIStreamResponse, safeValidateUIMessages, type UIMessage } from "ai";
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { createAgent, errorText } from "./agent.ts";
+import { audit, readAudit } from "./audit.ts";
+import { config, modelLabel } from "./config.ts";
+import { classify, encodeFailure, isToolError } from "./errors.ts";
+
+const app = new Hono();
+
+const tokenOk = (header: string | undefined) => {
+  const want = Buffer.from(`Bearer ${config.serviceToken}`);
+  const got = Buffer.from(header ?? "");
+  return got.length === want.length && timingSafeEqual(got, want);
+};
+
+app.get("/health", (c) => c.json({ ok: true, model: modelLabel(), provider: config.provider }));
+
+app.use("*", async (c, next) => {
+  if (!tokenOk(c.req.header("authorization"))) return c.json({ error: "Missing or invalid service token" }, 401);
+  await next();
+});
+
+app.post("/chat", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
+  const analyst = (c.req.header("x-soc-analyst") ?? "").replace(/[^\w.@ -]/g, "").slice(0, 64);
+  if (!analyst) return c.json({ error: "x-soc-analyst header is required" }, 400);
+
+  const body = (await c.req.json().catch(() => null)) as { id?: string; messages?: unknown } | null;
+  const chatId = String(body?.id ?? "unknown").slice(0, 64);
+  const parsed = await safeValidateUIMessages<UIMessage>({ messages: body?.messages });
+  if (!parsed.success) return c.json({ error: `Invalid messages: ${parsed.error.message}` }, 400);
+  // Keep the conversation bounded: the last 30 messages are plenty for a review.
+  const messages = parsed.data.slice(-30);
+
+  const last = messages.at(-1);
+  const question = last?.parts.map((p) => (p.type === "text" ? p.text : "")).join("").slice(0, 2000);
+  void audit({ type: "chat_start", analyst, chatId, question, model: modelLabel() });
+  const t0 = Date.now();
+
+  return createAgentUIStreamResponse({
+    agent: createAgent({ analyst, chatId }),
+    uiMessages: messages,
+    abortSignal: c.req.raw.signal,
+    onFinish: () => {
+      void audit({ type: "chat_end", analyst, chatId, ms: Date.now() - t0, model: modelLabel() });
+    },
+    // Called for stream errors and for failed tool calls. A tool failure goes
+    // back to the model as plain text so it can correct itself (and to the
+    // panel's tool row); only model/provider failures end the turn.
+    onError: (err: unknown) => {
+      if (isToolError(err)) return errorText(err).slice(0, 600);
+      const f = classify(err);
+      console.error(`[agent] ${f.code}: ${errorText(err)}`);
+      void audit({ type: "chat_error", analyst, chatId, error: `${f.code}: ${f.message}`, model: modelLabel() });
+      return encodeFailure(f);
+    },
+  });
+});
+
+app.get("/audit", async (c) => {
+  const limit = Math.min(1000, Math.max(1, Number(c.req.query("limit") ?? 200) || 200));
+  return c.json({ events: await readAudit(limit, c.req.query("chatId") || undefined) });
+});
+
+app.onError((err, c) => {
+  console.error(`[agent] ${err.message}`);
+  return c.json({ error: "Agent backend error", retryable: true }, 500);
+});
+
+serve({ fetch: app.fetch, port: config.port, hostname: "127.0.0.1" }, (info) => {
+  console.log(`[agent] SOC Buddy agent backend on http://localhost:${info.port} · model ${modelLabel()} · app ${config.appUrl}`);
+});
