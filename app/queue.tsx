@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { InsightRow, Verdict } from "@/lib/sumo";
+import { CHAT_WIDTH, ChatPanel } from "./chat";
 import { Flyout } from "./flyout";
 import { ago, isTyping, Logo, verdictLabel } from "./ui";
 
@@ -20,6 +21,7 @@ const SHORTCUTS: [string, string][] = [
   ["Esc", "close the insight"],
   ["1 / 2 / 3", "Awaiting review / Reviewed / All"],
   ["r", "refresh from Sumo"],
+  ["a", "open or close Ask SOC Buddy (the assistant)"],
   ["?", "show or hide these shortcuts"],
 ];
 
@@ -54,6 +56,12 @@ export default function Queue() {
   const [filter, setFilter] = useState<Filter>("Awaiting review");
   const [openId, setOpenId] = useState<string | null>(null);
   const [loadedAt, setLoadedAt] = useState(0);
+  const [chatOpen, setChatOpen] = useState(false);
+  const toggleChat = useCallback(() => setChatOpen((o) => !o), []);
+  // The review flyout sits to the left of the assistant panel when both are open.
+  useEffect(() => {
+    document.documentElement.style.setProperty("--chat-w", chatOpen ? `${CHAT_WIDTH}px` : "0px");
+  }, [chatOpen]);
 
   const load = useCallback(() => {
     fetch("/api/insights")
@@ -125,7 +133,10 @@ export default function Queue() {
   }, [rows, openId, cursor, load]);
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-sm text-zinc-100">
+    <div
+      className="min-h-screen bg-zinc-950 text-sm text-zinc-100 transition-[padding] duration-150"
+      style={{ paddingRight: chatOpen ? CHAT_WIDTH : 0 }}
+    >
       <div className="mx-auto max-w-6xl px-6 md:px-8">
         <header className="flex items-center justify-between gap-4 py-5">
           <h1 className="flex items-center gap-2.5 text-[15px] font-semibold tracking-tight">
@@ -136,6 +147,14 @@ export default function Queue() {
             {loadedAt > 0 && (
               <span>Updated {new Date(loadedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
             )}
+            <button
+              onClick={toggleChat}
+              aria-expanded={chatOpen}
+              title="Ask SOC Buddy (a)"
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 ${chatOpen ? "border-zinc-600 text-zinc-100" : "border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100"}`}
+            >
+              Ask <kbd className="font-mono text-[11px] text-zinc-500">a</kbd>
+            </button>
             <button
               onClick={() => setShowKeys((s) => !s)}
               aria-expanded={showKeys}
@@ -322,6 +341,9 @@ export default function Queue() {
               <kbd className="font-mono text-zinc-200">Enter</kbd> open
             </span>
             <span>
+              <kbd className="font-mono text-zinc-200">a</kbd> ask SOC Buddy
+            </span>
+            <span>
               <kbd className="font-mono text-zinc-200">?</kbd> all shortcuts
             </span>
           </p>
@@ -339,6 +361,8 @@ export default function Queue() {
           onChanged={load}
         />
       )}
+
+      <ChatPanel open={chatOpen} onToggle={toggleChat} focus={open?.readableId ?? null} />
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { currentSession, encodeSession, SESSION_COOKIE, validAnalyst } from "@/l
 export async function GET() {
   await connection();
   const s = await currentSession();
-  return s ? Response.json({ analyst: s.analyst }) : Response.json({ error: "Not signed in" }, { status: 401 });
+  return Response.json({ analyst: s?.analyst ?? null });
 }
 
 /** Local sign-in: {analyst: "jdoe"} sets the signed session cookie. */

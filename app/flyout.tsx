@@ -74,7 +74,7 @@ export function Flyout({ row, onClose, onChanged }: { row: QueueRow; onClose: ()
   };
 
   return (
-    <div className="fixed inset-0 z-10 flex justify-end bg-black/40" onClick={onClose}>
+    <div className="fixed inset-y-0 left-0 right-[var(--chat-w,0px)] z-10 flex justify-end bg-black/40" onClick={onClose}>
       <aside
         role="dialog"
         aria-label={`${row.readableId} review`}
