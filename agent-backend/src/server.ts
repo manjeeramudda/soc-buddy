@@ -17,7 +17,7 @@ import { createAgent, errorText } from "./agent.ts";
 import { audit, readAudit } from "./audit.ts";
 import { config, modelLabel } from "./config.ts";
 import { classify, encodeFailure, isToolError } from "./errors.ts";
-import { loadScopeContext, routeView, type Scope } from "./scope.ts";
+import { loadScopeContext, requestedWindow, routeView, type Scope } from "./scope.ts";
 
 const app = new Hono();
 
@@ -70,7 +70,7 @@ app.post("/chat", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
   }
 
   return createAgentUIStreamResponse({
-    agent: createAgent({ analyst, chatId, scope, scopeText, route: routeView(messages, !!scope) }),
+    agent: createAgent({ analyst, chatId, scope, scopeText, route: routeView(messages, !!scope), requestedMinutes: requestedWindow(messages) }),
     uiMessages: messages,
     abortSignal: c.req.raw.signal,
     onFinish: () => {

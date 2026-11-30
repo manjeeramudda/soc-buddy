@@ -79,3 +79,13 @@ export function routeView(messages: UIMessage[], scoped: boolean): string | null
   }
   return null;
 }
+
+/** "last 5 minutes" / "past 6 hours" / "last 2 days" in the analyst's latest message, in minutes. */
+export function requestedWindow(messages: UIMessage[]): number | null {
+  const q = textOf(messages.filter((m) => m.role === "user").at(-1)).toLowerCase();
+  const m = q.match(/\b(?:last|past|previous|final)\s+(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h|days?|d)\b/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  const unit = m[2][0];
+  return Math.round(unit === "d" ? n * 1440 : unit === "h" ? n * 60 : n);
+}

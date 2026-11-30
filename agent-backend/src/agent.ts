@@ -48,6 +48,8 @@ export function createAgent(ctx: {
   scopeText?: string;
   /** A view to open the turn with (see routeView in scope.ts). */
   route?: string | null;
+  /** A time window the analyst typed, in minutes (see requestedWindow in scope.ts). */
+  requestedMinutes?: number | null;
 }) {
   const audited = new Set<string>();
   const insightId = ctx.scope?.readableId;
@@ -56,6 +58,7 @@ export function createAgent(ctx: {
     model: model(),
     instructions: INSTRUCTIONS + (ctx.scopeText ?? ""),
     tools: allTools,
+    toolsContext: { showAttackTimeline: { requestedMinutes: ctx.requestedMinutes ?? null } },
     // A routed turn opens with its view, then the model writes a short note
     // about it; other turns run the normal tool loop.
     prepareStep: ({ stepNumber }) => {

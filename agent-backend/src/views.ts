@@ -10,7 +10,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { app, resolveInsightId, type InsightDetail, type QueueRow } from "./app-client.ts";
-import { wrap } from "./untrusted.ts";
+import { findInjection, wrap } from "./untrusted.ts";
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
 const sev = (s: string | null | undefined) => SEVERITY_RANK[s ?? ""] ?? 0;
@@ -65,6 +65,8 @@ export type TriageView = {
   mitre: string[];
   signalCount: number;
   assessment: string | null;
+  /** Instruction-like text found in this Insight's alert data (possible prompt injection). */
+  injection: string[];
   sumoUrl: string;
 };
 
@@ -155,6 +157,9 @@ export const viewTools = {
         mitre: i.mitre,
         signalCount: i.signals.length,
         assessment: assessment?.trim() || null,
+        injection: findInjection(
+          [i.name, i.summary, ...i.signals.flatMap((s) => [s.name, s.summary, ...(s.details ?? [])]), ...(t?.keyEvidence ?? []).map((e) => e.reasoning)].join("\n"),
+        ),
         sumoUrl: d.sumoUrl,
       };
     },
@@ -165,6 +170,7 @@ export const viewTools = {
         confidence: output.confidence,
         severity: output.severity,
         evidence: output.evidence.map((e) => e.title),
+        instructionLikeTextInAlertData: output.injection,
       }),
   }),
 
@@ -174,10 +180,14 @@ export const viewTools = {
     inputSchema: z.object({
       insightId: insightRef.optional(),
       entity: z.string().max(128).optional().describe("A user, host or IP: timeline across all Insights naming it"),
+      lastMinutes: z.coerce.number().positive().max(43200).optional().describe("Keep only the last N minutes of this activity, counted back from its most recent event"),
       lastHours: z.coerce.number().positive().max(720).optional().describe("Keep only the last N hours of this activity, counted back from its most recent event"),
       stage: z.string().max(60).optional().describe('Keep one attack stage, e.g. "Initial Access"'),
     }),
-    execute: async ({ insightId, entity, lastHours, stage }): Promise<TimelineView> => {
+    // A duration the analyst typed ("last 5 minutes"), parsed by code, wins
+    // over the model's own unit conversion.
+    contextSchema: z.object({ requestedMinutes: z.number().nullable() }),
+    execute: async ({ insightId, entity, lastMinutes, lastHours, stage }, { context }): Promise<TimelineView> => {
       if (!insightId && !entity) throw new Error("Give an insightId or an entity");
       const { details } = await source(insightId, entity);
       const needle = entity?.trim().toLowerCase();
@@ -200,10 +210,11 @@ export const viewTools = {
       events.sort((a, b) => ms(a.time) - ms(b.time));
       const total = events.length;
       const filters: string[] = [];
-      if (lastHours && events.length) {
+      const minutes = context?.requestedMinutes ?? lastMinutes ?? (lastHours ? lastHours * 60 : null);
+      if (minutes && events.length) {
         const end = ms(events.at(-1)!.time);
-        events = events.filter((e) => ms(e.time) >= end - lastHours * 3_600_000);
-        filters.push(`last ${lastHours} h of activity`);
+        events = events.filter((e) => ms(e.time) >= end - minutes * 60_000);
+        filters.push(`last ${minutes % 1440 === 0 ? `${minutes / 1440} d` : minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`} of activity`);
       }
       if (stage) {
         const st = stage.toLowerCase();
