@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "soc-buddy", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 3002 }
+    { "name": "soc-buddy", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 3002 },
+    { "name": "agent-backend", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "agent-backend", "run", "dev"], "port": 3003 }
   ]
 }
