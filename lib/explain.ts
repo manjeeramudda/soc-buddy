@@ -91,6 +91,14 @@ function facts(i: InsightDetail, t: Triage | null, options: string[]) {
  * @param options what the analyst can do in SOC Buddy for this Insight
  *   (the allowed containment actions plus always-available steps).
  */
+const cacheKey = (i: InsightDetail, t: Triage | null) => `v3:${i.id}:${t?.id ?? "none"}:${t?.verdict ?? "none"}`;
+
+/** The cached summary for this triage, or null. Never calls the model. */
+export function peekExplanation(i: InsightDetail, t: Triage | null): Explanation | null {
+  const hit = store.cache.get(cacheKey(i, t));
+  return hit ? { ...hit, cached: true } : null;
+}
+
 export async function explainInsight(
   i: InsightDetail,
   t: Triage | null,
@@ -98,7 +106,7 @@ export async function explainInsight(
   regenerate = false,
 ): Promise<Explanation> {
   // v3: paragraph format. Rewrites cached in older formats are ignored.
-  const key = `v3:${i.id}:${t?.id ?? "none"}:${t?.verdict ?? "none"}`;
+  const key = cacheKey(i, t);
   const hit = store.cache.get(key);
   if (hit && !regenerate) return { ...hit, cached: true };
   // Two opens at once (or React dev double effects) share one model call.

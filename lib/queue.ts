@@ -5,7 +5,7 @@
  */
 import "server-only";
 import { containmentFor } from "./actions";
-import { explainInsight, modelCallsToday } from "./explain";
+import { explainInsight, modelCallsToday, peekExplanation } from "./explain";
 import { handoffNote } from "./handoff";
 import { getComments, getInsight, getTriage, insightUrl, listInsights } from "./sumo";
 
@@ -49,6 +49,12 @@ export async function summarize(id: string, regenerate = false) {
     "add a comment on the Insight in Sumo",
   ];
   return explainInsight(insight, triage, options, regenerate);
+}
+
+/** The cached summary only (null if the Insight hasn't been summarised yet). No model call. */
+export async function cachedSummary(id: string) {
+  const [insight, triage] = await Promise.all([getInsight(id), getTriage(id)]);
+  return peekExplanation(insight, triage);
 }
 
 /** The same handoff note the review panel copies, with the cached summary. */
