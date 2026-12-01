@@ -407,7 +407,7 @@ function Queue() {
         />
       )}
 
-      <ChatPanel reviewing={!!open} />
+      <ChatPanel reviewing={open ? scopeOf(open) : null} />
     </div>
   );
 }

@@ -26,18 +26,23 @@ export const CHAT_OFFSET = CHAT_WIDTH + 32;
 
 type Status = { up: boolean; model: string | null };
 
-/** The corner launcher plus the pop-up. `reviewing`: an Insight's review flyout is open. */
-export function ChatPanel({ reviewing }: { reviewing: boolean }) {
-  const { open, active, toggle } = useAssistant();
+/**
+ * The corner launcher plus the pop-up. `reviewing`: the Insight whose review
+ * flyout is open. Then the launcher asks about that Insight (scoped thread,
+ * details prefilled); otherwise it opens or closes the panel.
+ */
+export function ChatPanel({ reviewing }: { reviewing: InsightScope | null }) {
+  const { open, active, toggle, askAbout } = useAssistant();
+  const launch = () => (reviewing && !open ? askAbout(reviewing) : toggle());
   return (
     <>
       {/* Mounted on first open, then kept while hidden so threads survive closing. */}
       {active && <Panel />}
       <button
-        onClick={toggle}
+        onClick={launch}
         aria-expanded={open}
-        aria-label={open ? "Close Ask SOC Buddy" : "Ask SOC Buddy"}
-        title={open ? "Close" : "Ask SOC Buddy (a)"}
+        aria-label={open ? "Close Ask SOC Buddy" : reviewing ? `Ask about ${reviewing.readableId}` : "Ask SOC Buddy"}
+        title={open ? "Close" : reviewing ? `Ask SOC Buddy about ${reviewing.readableId} (a)` : "Ask SOC Buddy (a)"}
         className={`fixed right-4 z-30 flex h-11 items-center gap-2 rounded-full border border-zinc-700 bg-zinc-900 text-zinc-100 shadow-xl shadow-black/60 hover:border-zinc-500 ${open || reviewing ? "w-11 justify-center" : "pl-2 pr-4"} ${reviewing && !open ? "bottom-24" : "bottom-4"}`}
       >
         {/* With an Insight open it turns round and sits above the review's footer buttons. */}
