@@ -2,8 +2,8 @@
 
 /**
  * One assistant for the whole app. Holds the chat threads and which one is
- * showing, so any part of SOC Buddy (Next up card, a queue row, the review
- * flyout, the `a` shortcut) can open the same panel scoped to an Insight.
+ * showing, so any part of SOC Buddy (a queue row's Ask, the corner chat icon on an open
+ * review, the `a` shortcut) can open the same panel scoped to an Insight.
  *
  * DECISION: asking about a different Insight starts a fresh thread scoped to
  * it; earlier threads stay in the panel's History. Each thread keeps its own
