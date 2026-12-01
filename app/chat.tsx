@@ -92,15 +92,8 @@ function Panel() {
   }
 
   useEffect(() => {
-    if (!open) return;
-    // Focus with the cursor after any prefilled Insight details.
-    requestAnimationFrame(() => {
-      const el = inputRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(el.value.length, el.value.length);
-    });
-  }, [open, tab, active?.id, active?.draft?.n]);
+    if (open) requestAnimationFrame(() => inputRef.current?.focus());
+  }, [open, tab, active?.id]);
 
   // The session is issued silently for the local analyst; this only reads the name for the footer.
   useEffect(() => {
@@ -245,15 +238,7 @@ function Conversation({
 }) {
   const { clearScope, setTitle } = useAssistant();
   const { messages, sendMessage, status, error, stop, regenerate, clearError } = useChat({ chat: thread.chat });
-  // "Ask about this Insight" prefills the Insight's details (thread.draft). A
-  // new draft is applied once, replacing only an empty field or an earlier,
-  // unedited prefill, so the analyst's own typing is never lost.
-  const [input, setInput] = useState(thread.draft?.text ?? "");
-  const [applied, setApplied] = useState(thread.draft);
-  if (thread.draft && thread.draft.n !== applied?.n) {
-    if (!input.trim() || input === applied?.text) setInput(thread.draft.text);
-    setApplied(thread.draft);
-  }
+  const [input, setInput] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const busy = status === "submitted" || status === "streaming";
   const scope = thread.scope;
@@ -350,8 +335,7 @@ function Conversation({
             id="chat-input"
             ref={inputRef}
             value={input}
-            // Grows with prefilled Insight details or a long question, 3 to 6 rows.
-            rows={Math.min(6, Math.max(3, Math.ceil(input.length / 42) + input.split("\n").length - 1))}
+            rows={2}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {

@@ -12,22 +12,9 @@
 import { Chat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
-import { verdictLabel } from "@/lib/verdict";
 
-/** What the panel knows about a scoped Insight: enough for the chip, starters and the prefilled line. Only `readableId` is sent as scope. */
-export type InsightScope = {
-  readableId: string;
-  name: string;
-  entity: string;
-  /** Sumo AI's recommended severity, else the Insight's own. */
-  severity: string;
-  originalSeverity: string;
-  verdict: string | null;
-  confidence: number | null;
-};
-
-/** Text placed in the input by "Ask about this Insight". `n` changes on every ask so the input can pick it up again. */
-export type Draft = { text: string; n: number };
+/** What the panel knows about a scoped Insight: enough for the chip and starters. Only `readableId` is sent. */
+export type InsightScope = { readableId: string; name: string; entity: string; severity: string };
 
 export type Thread = {
   id: string;
@@ -35,7 +22,6 @@ export type Thread = {
   createdAt: number;
   title: string | null;
   chat: Chat<UIMessage>;
-  draft: Draft | null;
 };
 
 type Assistant = {
@@ -61,7 +47,6 @@ function makeThread(scope: InsightScope | null): Thread {
     scope,
     createdAt: Date.now(),
     title: null,
-    draft: null,
     chat: new Chat<UIMessage>({ id, transport: new DefaultChatTransport({ api: "/api/chat" }) }),
   };
 }
@@ -73,8 +58,8 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const active = threads.find((t) => t.id === activeId) ?? null;
 
-  const start = useCallback((scope: InsightScope | null, draft: Draft | null = null) => {
-    const t = { ...makeThread(scope), draft };
+  const start = useCallback((scope: InsightScope | null) => {
+    const t = makeThread(scope);
     setThreads((ts) => [t, ...ts]);
     setActiveId(t.id);
   }, []);
@@ -82,16 +67,15 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
   const askAbout = useCallback(
     (scope: InsightScope | null) => {
       setOpen(true);
-      // Prefill the input with the Insight's details; the analyst adds the question.
-      const draft = scope ? { text: draftFor(scope), n: Date.now() } : null;
       const current = threads.find((t) => t.id === activeId);
       const same = current && (current.scope?.readableId ?? null) === (scope?.readableId ?? null);
-      // Same Insight, or an untouched thread: reuse it rather than piling up empty ones.
-      if (current && (same || (current.title === null && current.chat.messages.length === 0))) {
-        setThreads((ts) => ts.map((t) => (t.id === current.id ? { ...t, scope, draft: draft ?? t.draft } : t)));
+      // Reuse an untouched thread rather than piling up empty ones.
+      if (same) return;
+      if (current && current.title === null && current.chat.messages.length === 0) {
+        setThreads((ts) => ts.map((t) => (t.id === current.id ? { ...t, scope } : t)));
         return;
       }
-      start(scope, draft);
+      start(scope);
     },
     [threads, activeId, start],
   );
@@ -132,37 +116,10 @@ export function useAssistant() {
 /** "INSIGHT-2 · jchen · Credential Access": the Insight's ID, entity and the first part of its name. */
 export const scopeLabel = (s: InsightScope) => `${s.readableId} · ${s.entity} · ${s.name.split(/ with | and |:/)[0]}`;
 
-type ScopeSource = {
-  readableId: string;
-  name: string;
-  entity: { value: string };
-  severity: string;
-  recommendedSeverity?: string | null;
-  verdict?: string | null;
-  confidence?: number | null;
-};
+type ScopeSource = { readableId: string; name: string; entity: { value: string }; severity: string; recommendedSeverity?: string | null };
 
 /** Build a scope from a queue row. */
-export const scopeOf = (r: ScopeSource): InsightScope => ({
-  readableId: r.readableId,
-  name: r.name,
-  entity: r.entity.value,
-  severity: r.recommendedSeverity ?? r.severity,
-  originalSeverity: r.severity,
-  verdict: r.verdict ?? null,
-  confidence: r.confidence ?? null,
-});
-
-/**
- * The line "Ask about this Insight" puts in the input, e.g.
- * "INSIGHT-2 · Credential Access with … · jchen · Sumo AI: Malicious 65% · severity CRITICAL (was MEDIUM) — "
- * It's what the analyst already sees on screen; the server still loads the Insight itself from its ID.
- */
-export function draftFor(s: InsightScope) {
-  const verdict = `Sumo AI: ${verdictLabel(s.verdict)}${s.confidence !== null ? ` ${Math.round(s.confidence * 100)}%` : ""}`;
-  const severity = `severity ${s.severity}${s.severity !== s.originalSeverity ? ` (was ${s.originalSeverity})` : ""}`;
-  return `${s.readableId} · ${s.name} · ${s.entity} · ${verdict} · ${severity} — `;
-}
+export const scopeOf = (r: ScopeSource): InsightScope => ({ readableId: r.readableId, name: r.name, entity: r.entity.value, severity: r.recommendedSeverity ?? r.severity });
 
 /** "Ask about this Insight": the per-row Ask button in the queue. */
 export function AskButton({ row, compact = false, className = "" }: { row: ScopeSource; compact?: boolean; className?: string }) {
