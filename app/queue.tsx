@@ -107,8 +107,6 @@ function Queue() {
   const verdictCounts = VERDICTS.map((x) => ({ ...x, n: insights.filter((i) => i.verdict === x.v).length }));
   const triaged = verdictCounts.reduce((s, x) => s + x.n, 0);
   const open = insights.find((i) => i.id === openId) ?? null;
-  // Next up: the top of the awaiting-review queue.
-  const nextUp = useMemo(() => insights.filter((i) => i.commentCount === 0).toSorted(byQueueOrder)[0] ?? null, [insights]);
 
   // Keyboard triage. The highlighted row is `cursor`; with an Insight open,
   // j/k step straight to the next or previous one.
@@ -215,7 +213,7 @@ function Queue() {
           </div>
         )}
 
-        <section className="flex flex-wrap items-end justify-between gap-6 pb-7 pt-8">
+        <section className="pb-7 pt-8">
           <div>
             <div className="text-xs text-zinc-400">Awaiting review</div>
             <div className="mt-1.5 flex items-baseline gap-3">
@@ -223,32 +221,6 @@ function Queue() {
               {data && <span className="text-zinc-400">of {openCount} open insights</span>}
             </div>
           </div>
-          {nextUp && (
-            <div className="w-full max-w-md rounded-lg border border-zinc-800 bg-zinc-900/40 px-4 py-3" aria-label="Next up">
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-500">Next up</span>
-                <span className="font-mono text-[11px] text-zinc-500">{nextUp.readableId}</span>
-              </div>
-              <p className="mt-1 truncate text-zinc-100">{nextUp.name}</p>
-              <p className="mt-0.5 text-xs text-zinc-400">
-                <span className="font-mono">{nextUp.entity.value}</span> ·{" "}
-                <span className={`font-semibold ${SEVERITY_TEXT[nextUp.recommendedSeverity ?? nextUp.severity] ?? "text-zinc-300"}`}>
-                  {nextUp.recommendedSeverity ?? nextUp.severity}
-                </span>{" "}
-                · {verdictLabel(nextUp.verdict)}
-                {nextUp.confidence !== null && ` ${Math.round(nextUp.confidence * 100)}%`}
-              </p>
-              <div className="mt-3 flex gap-2">
-                <button
-                  onClick={() => setOpenId(nextUp.id)}
-                  className="inline-flex h-8 items-center rounded-md bg-zinc-100 px-3 text-[13px] font-medium text-zinc-900 hover:bg-white"
-                >
-                  Review
-                </button>
-                <AskButton row={nextUp} />
-              </div>
-            </div>
-          )}
         </section>
 
         <div className="flex flex-wrap items-center justify-between gap-x-6 border-b border-zinc-900">

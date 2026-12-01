@@ -164,7 +164,7 @@ export function draftFor(s: InsightScope) {
   return `${s.readableId} · ${s.name} · ${s.entity} · ${verdict} · ${severity} — `;
 }
 
-/** "Ask about this Insight": the same action on the Next up card, each row and the review flyout. */
+/** "Ask about this Insight": the per-row Ask button in the queue. */
 export function AskButton({ row, compact = false, className = "" }: { row: ScopeSource; compact?: boolean; className?: string }) {
   const { askAbout } = useAssistant();
   return (

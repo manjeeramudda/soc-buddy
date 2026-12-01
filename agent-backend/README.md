@@ -80,7 +80,7 @@ All require the service token (`lib/service.ts`). None of them can comment, cont
 
 ## Insight-scoped chat (Part 2)
 
-- **One panel for the whole app** (`app/assistant.tsx`). "Ask about this Insight" on the Next up card, on each queue row (on hover, focus or when highlighted) and in the review flyout opens it scoped to that Insight. In the queue, `a` asks about the highlighted or open Insight and `Shift+A` about the whole queue.
+- **One panel for the whole app** (`app/assistant.tsx`). "Ask" on each queue row (on hover, focus or when highlighted) and the corner chat icon while an Insight is open open it scoped to that Insight, with the Insight's details prefilled in the input. In the queue, `a` asks about the highlighted or open Insight and `Shift+A` about the whole queue.
 - **Threads.** Asking about a different Insight starts a fresh thread. Earlier threads stay in the panel's **History** tab, each with its own messages. The context chip (`INSIGHT-2 · jchen · Credential Access`) has an × that returns the thread to the whole queue.
 - **Scope loading** (`src/scope.ts`). For a scoped turn, the backend loads the Insight through the app API (signals with entities and record text, Sumo triage, MITRE, the cached summary) and adds it to the instructions inside `<untrusted_alert_data>`. The analyst pastes nothing.
 - **Audit.** Every event in a scoped turn carries `insightId`.
