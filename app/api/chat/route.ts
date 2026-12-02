@@ -1,7 +1,8 @@
 import type { NextRequest } from "next/server";
 import { agentError, backendHeaders, backendUrl, unreachable } from "@/lib/agent-backend";
 import { accessibleInsight, validInsightRef, type InsightRef } from "@/lib/access";
-import { ensureSession } from "@/lib/session";
+import { requireUser } from "@/lib/session";
+import { HttpError } from "@/lib/sumo";
 
 /**
  * The browser's only door to the agent. Checks the analyst's session, then
@@ -9,8 +10,14 @@ import { ensureSession } from "@/lib/session";
  * streams the answer straight back.
  */
 export async function POST(req: NextRequest) {
-  // Every request carries a signed session; on this laptop it's issued silently.
-  const session = await ensureSession();
+  // Every request needs a signed-in user (Auth0, or the silent session on a laptop).
+  let session;
+  try {
+    session = await requireUser();
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    return agentError(status, status === 401 ? "signed_out" : "auth_error", (err as Error).message, false);
+  }
 
   const body = await req.text();
   if (body.length > 512 * 1024) return agentError(413, "too_large", "This conversation is too long. Start a new one.", false);

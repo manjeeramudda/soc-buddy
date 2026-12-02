@@ -1,11 +1,17 @@
 import { connection, type NextRequest } from "next/server";
 import { agentError, backendHeaders, backendUrl, unreachable } from "@/lib/agent-backend";
-import { ensureSession } from "@/lib/session";
+import { requireUser } from "@/lib/session";
+import { HttpError } from "@/lib/sumo";
 
 /** The agent's audit log (every tool call with input and output), for the chat panel's Audit tab. */
 export async function GET(req: NextRequest) {
   await connection();
-  await ensureSession();
+  try {
+    await requireUser();
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    return Response.json({ error: (err as Error).message }, { status });
+  }
   const qs = new URLSearchParams();
   const chatId = req.nextUrl.searchParams.get("chatId");
   if (chatId) qs.set("chatId", chatId);

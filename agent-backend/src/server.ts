@@ -91,7 +91,10 @@ app.post("/chat", bodyLimit({ maxSize: 512 * 1024 }), async (c) => {
 
 app.get("/audit", async (c) => {
   const limit = Math.min(1000, Math.max(1, Number(c.req.query("limit") ?? 200) || 200));
-  return c.json({ events: await readAudit(limit, c.req.query("chatId") || undefined, c.req.query("insightId") || undefined) });
+  return c.json({
+    sink: config.auditSink,
+    events: await readAudit(limit, c.req.query("chatId") || undefined, c.req.query("insightId") || undefined),
+  });
 });
 
 app.onError((err, c) => {
@@ -99,6 +102,6 @@ app.onError((err, c) => {
   return c.json({ error: "Agent backend error", retryable: true }, 500);
 });
 
-serve({ fetch: app.fetch, port: config.port, hostname: "127.0.0.1" }, (info) => {
+serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`[agent] SOC Buddy agent backend on http://localhost:${info.port} · model ${modelLabel()} · app ${config.appUrl}`);
 });

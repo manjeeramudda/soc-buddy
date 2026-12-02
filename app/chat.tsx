@@ -578,6 +578,7 @@ function AuditLog({ thread }: { thread: Thread }) {
   const [scope, setScope] = useState<"all" | "chat" | "insight">("all");
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sink, setSink] = useState<"file" | "stdout">("file");
   const insightId = thread.scope?.readableId;
 
   const load = useCallback(() => {
@@ -587,6 +588,7 @@ function AuditLog({ thread }: { thread: Thread }) {
         const b = await r.json();
         if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
         setEvents(b.events);
+        setSink(b.sink === "stdout" ? "stdout" : "file");
         setError(null);
       })
       .catch((e: Error) => setError(e.message));
@@ -608,7 +610,14 @@ function AuditLog({ thread }: { thread: Thread }) {
         </button>
       </div>
       {error && <p className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">{error}</p>}
-      {events && events.length === 0 && <p className="text-xs text-zinc-500">No agent activity yet.</p>}
+      {sink === "stdout" ? (
+        <p className="text-xs text-zinc-500">
+          In this deployment, audit events are written to the platform logs (one <span className="font-mono">[audit]</span> line
+          per event), not shown here.
+        </p>
+      ) : (
+        events && events.length === 0 && <p className="text-xs text-zinc-500">No agent activity yet.</p>
+      )}
       <ol className="space-y-2">
         {events?.map((e, n) => (
           <li key={n} className="rounded border border-zinc-800 px-3 py-2 text-xs">

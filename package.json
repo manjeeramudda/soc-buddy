@@ -12,6 +12,7 @@
     "@ai-sdk/amazon-bedrock": "^5.0.150",
     "@ai-sdk/openai-compatible": "^3.0.96",
     "@ai-sdk/react": "^4.0.191",
+    "@auth0/nextjs-auth0": "^4.33.0",
     "@aws-sdk/client-lambda": "^3.1179.0",
     "@aws-sdk/credential-providers": "^3.1179.0",
     "ai": "^7.0.184",

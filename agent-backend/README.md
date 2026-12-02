@@ -133,3 +133,5 @@ Insight names, signal text, log records, Sumo's evidence and comments are **untr
 - Every tool call is written, including calls the model got wrong (invalid input) that never ran.
 - Outputs over 8 KB are truncated, and the cut is marked.
 - Analysts read the log in the panel's **Audit log** tab.
+
+**Hosted:** with `AUDIT_SINK=stdout`, each event is printed as one `[audit] {json}` line instead, and the platform keeps it (CloudWatch on AWS, runtime logs on Vercel). Hosted runtimes have no durable disk. `GET /audit` then returns `{"sink":"stdout","events":[]}` and the Audit tab says where the events are. Set `HOST=0.0.0.0` so the backend listens beyond localhost. See "Running hosted" in the app's README for the rest.
