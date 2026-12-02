@@ -110,6 +110,12 @@ Auth0 setup (dashboard):
    ```
 4. Set `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_SECRET` (`openssl rand -hex 32`) and `APP_BASE_URL` in `.env.local` or the platform's environment.
 
+Passwordless email (a one-time code instead of a password):
+1. **Authentication → Passwordless → Email**: keep the Code type, turn on **Disable Sign Ups**, save, and turn SOC Buddy on in its **Applications** tab.
+2. Set `AUTH0_CONNECTION=email`. Every sign-in, including an expired session or a bookmark, then goes to the email-code screen. Auth0's default login page can't start a passwordless sign-in: with Username-Password turned off it fails with "no connections enabled for the client", and with it on it asks for a password. `/auth/login?connection=<name>` still picks another connection for one sign-in.
+3. Add people with the Management API (the dashboard's Create User only lists database connections): `POST /api/v2/users` with `{"connection":"email","email":"...","email_verified":true}`. Then assign `analyst` or `responder` under User Management. A passwordless user is separate from a database user with the same email and needs its own role.
+4. Once nobody signs in with a password, turn **Username-Password-Authentication** off for SOC Buddy.
+
 Load tests sign in once as the analyst user and reuse that session cookie; they never call contain or comment.
 
 ## Code map
