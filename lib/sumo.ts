@@ -10,8 +10,16 @@
  * Adapted from soc-agent-vercel/lib/customer/sumo.ts, without the Workflow
  * SDK retry types: every call here is one request/response from a route
  * handler, so errors carry an HTTP status and the route returns it.
+ *
+ * Reads are cached ("use cache") for a short time, shared by every user: they
+ * take only IDs, never the session, and the routes check sign-in and role
+ * before calling them. Past `revalidate` the cached copy is served while a
+ * fresh one loads in the background; past `expire` the next request waits for
+ * Sumo. Errors throw, and a throw is never cached. addComment clears that
+ * Insight's comments so a new comment shows at once.
  */
 import "server-only";
+import { cacheLife, cacheTag, revalidateTag } from "next/cache";
 
 export class HttpError extends Error {
   constructor(
@@ -162,12 +170,12 @@ const uniq = (xs: unknown[]) => [...new Set(xs.filter((x): x is string => typeof
 
 // ── Calls ───────────────────────────────────────────────────────────────────
 
-export async function listInsights(limit = 25): Promise<InsightRow[]> {
+async function fetchInsights(limit: number): Promise<InsightRow[]> {
   const res = await sec<{ data: { objects: RawInsight[] } }>(`/insights?limit=${limit}`);
   return (res?.data.objects ?? []).map(row);
 }
 
-export async function getInsight(id: string): Promise<InsightDetail> {
+async function fetchInsight(id: string): Promise<InsightDetail> {
   const res = await sec<{ data: RawInsight }>(`/insights/${encodeURIComponent(id)}`);
   const i = res!.data;
   return {
@@ -203,8 +211,7 @@ export async function getInsight(id: string): Promise<InsightDetail> {
   };
 }
 
-/** Sumo's AI triage, or null if Sumo hasn't triaged this Insight. */
-export async function getTriage(id: string): Promise<Triage | null> {
+async function fetchTriage(id: string): Promise<Triage | null> {
   const res = await sec<{ data: { triage: RawTriage | null } }>(`/insights/${encodeURIComponent(id)}/triage`, {}, true);
   const t = res?.data.triage;
   if (!t) return null;
@@ -228,16 +235,70 @@ export async function getTriage(id: string): Promise<Triage | null> {
 type RawComment = { id: string; author?: { username: string }; timestamp: string; body: string };
 const comment = (c: RawComment): Comment => ({ id: c.id, author: c.author?.username ?? "unknown", time: c.timestamp, body: c.body });
 
-export async function getComments(id: string): Promise<Comment[]> {
+async function fetchComments(id: string): Promise<Comment[]> {
   const res = await sec<{ data: { comments: RawComment[] } }>(`/insights/${encodeURIComponent(id)}/comments`);
   return (res?.data.comments ?? []).map(comment).sort((a, b) => a.time.localeCompare(b.time));
 }
+
+// ── Cached reads ────────────────────────────────────────────────────────────
+//
+// In a production build an error thrown inside "use cache" reaches the caller
+// as a generic error, without HttpError's status or Sumo's message. So when
+// the cached call fails, call Sumo once more directly: that either recovers
+// from a transient Sumo error or throws the real HttpError for the route.
+
+async function cached<T>(viaCache: () => Promise<T>, direct: () => Promise<T>): Promise<T> {
+  try {
+    return await viaCache();
+  } catch {
+    return direct();
+  }
+}
+
+async function cachedInsights(limit: number) {
+  "use cache";
+  cacheLife({ revalidate: 30, expire: 600 });
+  cacheTag("insights");
+  return fetchInsights(limit);
+}
+
+async function cachedInsight(id: string) {
+  "use cache";
+  cacheLife({ revalidate: 30, expire: 600 });
+  cacheTag(`insight-${id}`);
+  return fetchInsight(id);
+}
+
+async function cachedTriage(id: string) {
+  "use cache";
+  cacheTag(`triage-${id}`);
+  const t = await fetchTriage(id);
+  // A finished verdict rarely changes; one still running (or not started) is re-checked soon.
+  const settled = t && t.verdict !== "IN_PROGRESS" && t.verdict !== "NOT_STARTED";
+  cacheLife(settled ? { revalidate: 300, expire: 86_400 } : { revalidate: 15, expire: 60 });
+  return t;
+}
+
+async function cachedComments(id: string) {
+  "use cache";
+  cacheLife({ revalidate: 30, expire: 600 });
+  cacheTag(`comments-${id}`);
+  return fetchComments(id);
+}
+
+export const listInsights = (limit = 25) => cached(() => cachedInsights(limit), () => fetchInsights(limit));
+export const getInsight = (id: string) => cached(() => cachedInsight(id), () => fetchInsight(id));
+/** Sumo's AI triage, or null if Sumo hasn't triaged this Insight. */
+export const getTriage = (id: string) => cached(() => cachedTriage(id), () => fetchTriage(id));
+export const getComments = (id: string) => cached(() => cachedComments(id), () => fetchComments(id));
 
 export async function addComment(id: string, body: string): Promise<Comment> {
   const res = await sec<{ data: RawComment }>(`/insights/${encodeURIComponent(id)}/comments`, {
     method: "POST",
     body: JSON.stringify({ body }),
   });
+  // The writer (and anyone else) must see the new comment now, not a cached list.
+  revalidateTag(`comments-${id}`, { expire: 0 });
   return comment(res!.data);
 }
 
