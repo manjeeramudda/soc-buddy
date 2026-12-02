@@ -102,6 +102,12 @@ app.onError((err, c) => {
   return c.json({ error: "Agent backend error", retryable: true }, 500);
 });
 
-serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
-  console.log(`[agent] SOC Buddy agent backend on http://localhost:${info.port} · model ${modelLabel()} · app ${config.appUrl}`);
-});
+// On Vercel the platform serves the default export (zero-config Hono).
+// Everywhere else (laptop, Lambda Web Adapter) this process listens itself.
+if (!process.env.VERCEL) {
+  serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
+    console.log(`[agent] SOC Buddy agent backend on http://localhost:${info.port} · model ${modelLabel()} · app ${config.appUrl}`);
+  });
+}
+
+export default app;
