@@ -44,3 +44,4 @@ next-env.d.ts
 # agent backend: audit log (local data) and cloned reference source
 /agent-backend/data/
 /reference/
+/.amplify/

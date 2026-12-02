@@ -1,0 +1,10 @@
+# Never upload local secrets; Amplify reads variables from its own store.
+.env*
+!.env.example
+# The agent runs as its own Lambda (soc-buddy-agent), not in this build.
+agent-backend/
+# Local tooling and build leftovers
+.claude/
+.vercel/
+reference/
+*.tsbuildinfo
