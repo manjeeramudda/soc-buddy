@@ -2,6 +2,11 @@
  * Append-only audit log: one JSON line per event in data/audit.jsonl.
  * Every tool call is written with its input and output, who asked, and from
  * which conversation. The analyst reads it in the chat panel's Audit tab.
+ *
+ * DECISION: hosted runtimes (Lambda, Vercel Functions) have no durable disk,
+ * so with AUDIT_SINK=stdout each event is printed as one "[audit] {json}"
+ * line instead and kept by the platform's logs (CloudWatch, Vercel). The
+ * Audit tab then points there. Production would use a durable append-only store.
  */
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -40,7 +45,12 @@ let ready: Promise<unknown> | undefined;
 let queue: Promise<void> = Promise.resolve();
 
 export function audit(e: Omit<AuditEvent, "ts">): Promise<void> {
-  const line = JSON.stringify({ ts: new Date().toISOString(), ...e, input: clip(e.input), output: clip(e.output) }) + "\n";
+  const json = JSON.stringify({ ts: new Date().toISOString(), ...e, input: clip(e.input), output: clip(e.output) });
+  if (config.auditSink === "stdout") {
+    console.log(`[audit] ${json}`);
+    return Promise.resolve();
+  }
+  const line = json + "\n";
   ready ??= mkdir(dirname(config.auditFile), { recursive: true });
   queue = queue
     .then(() => ready)
@@ -50,6 +60,7 @@ export function audit(e: Omit<AuditEvent, "ts">): Promise<void> {
 }
 
 export async function readAudit(limit = 200, chatId?: string, insightId?: string): Promise<AuditEvent[]> {
+  if (config.auditSink === "stdout") return []; // the events are in the platform logs
   let text = "";
   try {
     text = await readFile(config.auditFile, "utf8");

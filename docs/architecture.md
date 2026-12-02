@@ -156,3 +156,15 @@ sequenceDiagram
 
 - **Bedrock:** wired as `EXPLAIN_PROVIDER=bedrock`, waiting on Claude model access in the AWS account.
 - **Deployment:** this runs locally. Hosting it would replace the local AWS profile with short-lived credentials (for example Vercel OIDC to an IAM role, as in soc-agent-vercel) and put a sign-in in front of the UI.
+
+## Hosted demo vs production
+
+For the AWS vs Vercel comparison, SOC Buddy runs hosted with env flags (see "Running hosted" in the README). Each shortcut is deliberate for a benchmark and would change in production:
+
+| Demo choice | Why it's fine for the benchmark | In production |
+|---|---|---|
+| Auth0 sign-in with two test users and two roles (analyst comments; responder also contains) | Reviewers get credentials; writes are real but attributed and role-checked on the server | The customer's Okta or Entra as an Auth0 enterprise connection, per-analyst Insight access (the hook is in `lib/access.ts`), and an approval step for containment (Vercel Workflows) |
+| Load tests sign in once as the analyst and never call contain or comment | Test traffic can't trigger containment or write to Sumo | Same; `SOC_READ_ONLY=1` stays as a kill switch that turns every write off |
+| Audit log to stdout (`AUDIT_SINK=stdout`) | The platform keeps the logs | A durable, append-only store with retention (DynamoDB, or a pipeline into Sumo itself) |
+| Summary cache in memory, per instance | It shows how differently the two platforms reuse instances | A shared cache keyed on the triage ID (Vercel Runtime Cache or ElastiCache) |
+| Shared service token between the app and the agent | Two services with one owner | Private networking plus short-lived signed tokens |

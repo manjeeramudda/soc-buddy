@@ -7,7 +7,17 @@ import "server-only";
 import { containmentFor } from "./actions";
 import { explainInsight, modelCallsToday, peekExplanation } from "./explain";
 import { handoffNote } from "./handoff";
+import { hosted, readOnly } from "./mode";
+import { can, type User } from "./roles";
 import { getComments, getInsight, getTriage, insightUrl, listInsights } from "./sumo";
+import type { InsightDetail, Triage } from "./sumo";
+
+/**
+ * The containment SOC Buddy offers here. None in a read-only deployment, so
+ * the UI, the summary and the agent all agree there's nothing to run.
+ */
+const offered = (insight: InsightDetail, triage: Triage | null) =>
+  readOnly() ? [] : containmentFor(insight.entity, triage?.verdict);
 
 /** The queue: Sumo's Insights, each with Sumo's own AI verdict and comment count. No model call. */
 export async function loadQueue() {
@@ -24,18 +34,28 @@ export async function loadQueue() {
       commentCount: comments[n].length,
     })),
     modelCallsToday: modelCallsToday(),
+    // Hosted: the counter is per instance, so the UI hides it.
+    hosted: hosted(),
   };
 }
 
-/** One Insight: Sumo's record, its AI triage, and its comments. No model call. */
-export async function loadInsight(id: string) {
+/**
+ * One Insight: Sumo's record, its AI triage, and its comments. No model call.
+ * `containment` is what SOC Buddy offers for this Insight; canContain and
+ * canComment say whether this user's role may use it (the routes check again).
+ * The agent's service calls pass no user, so both are false for it.
+ */
+export async function loadInsight(id: string, user?: User) {
   const [insight, triage, comments] = await Promise.all([getInsight(id), getTriage(id), getComments(id)]);
   return {
     insight,
     triage,
     comments,
     sumoUrl: insightUrl(insight.readableId),
-    containment: containmentFor(insight.entity, triage?.verdict),
+    containment: offered(insight, triage),
+    canContain: user ? can(user, "contain") : false,
+    canComment: user ? can(user, "comment") : false,
+    readOnly: readOnly(),
   };
 }
 
@@ -44,9 +64,9 @@ export async function summarize(id: string, regenerate = false) {
   const [insight, triage] = await Promise.all([getInsight(id), getTriage(id)]);
   // The only next steps the summary may recommend: what SOC Buddy offers.
   const options = [
-    ...containmentFor(insight.entity, triage?.verdict).map((o) => `${o.label}${o.target ? ` ${o.target}` : ""}`),
+    ...offered(insight, triage).map((o) => `${o.label}${o.target ? ` ${o.target}` : ""}`),
     "check the company context (user, asset, recent changes, threat intel)",
-    "add a comment on the Insight in Sumo",
+    ...(readOnly() ? [] : ["add a comment on the Insight in Sumo"]),
   ];
   return explainInsight(insight, triage, options, regenerate);
 }

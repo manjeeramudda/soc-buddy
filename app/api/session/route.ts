@@ -1,9 +1,14 @@
 import { connection } from "next/server";
-import { ensureSession } from "@/lib/session";
+import { auth0Configured } from "@/lib/auth0";
+import { handle } from "@/lib/http";
+import { can } from "@/lib/roles";
+import { requireUser } from "@/lib/session";
 
-/** Who is using the assistant. Issues the local analyst's session on first call; no sign-in form. */
+/** Who is signed in, their roles, and what they may change. For the header and the chat panel. */
 export async function GET() {
   await connection();
-  const s = await ensureSession();
-  return Response.json({ analyst: s.analyst });
+  return handle(async () => {
+    const u = await requireUser();
+    return { analyst: u.analyst, roles: u.roles, canComment: can(u, "comment"), canContain: can(u, "contain"), signedIn: auth0Configured() };
+  });
 }

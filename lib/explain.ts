@@ -11,6 +11,8 @@
  * Providers (EXPLAIN_PROVIDER):
  *  - local:   Ollama via its OpenAI-compatible API (build and testing)
  *  - bedrock: Claude on Amazon Bedrock with the AWS profile
+ *  - gateway: Vercel AI Gateway (AI_GATEWAY_API_KEY), the same model as the
+ *             agent backend, so the hosted deployments compare like for like
  */
 import "server-only";
 import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock";
@@ -45,8 +47,16 @@ export function modelCallsToday() {
   return store.calls.day === today() ? store.calls.count : 0;
 }
 
+const gatewayOrder = () =>
+  (process.env.GATEWAY_PROVIDER_ORDER ?? "anthropic,bedrock").split(",").map((s) => s.trim()).filter(Boolean);
+
 function model() {
   const provider = process.env.EXPLAIN_PROVIDER ?? "local";
+  if (provider === "gateway") {
+    // A plain "provider/model" string routes through AI Gateway. Defaults match agent-backend/src/config.ts.
+    const id = process.env.GATEWAY_MODEL ?? "anthropic/claude-haiku-5.5";
+    return { model: id, name: `AI Gateway ${id}`, gateway: true };
+  }
   if (provider === "bedrock") {
     const id = process.env.BEDROCK_MODEL_ID;
     if (!id) throw new Error("BEDROCK_MODEL_ID must be set when EXPLAIN_PROVIDER=bedrock");
@@ -133,6 +143,11 @@ async function generate(i: InsightDetail, t: Triage | null, options: string[], k
       temperature: 0.2,
       maxOutputTokens: 220,
       abortSignal: AbortSignal.timeout(90_000),
+      // Gemini 2.5 "thinks" by default and that counts against maxOutputTokens, cutting
+      // the paragraph short. A rewrite needs no reasoning; other providers ignore this option.
+      ...("gateway" in m
+        ? { providerOptions: { gateway: { order: gatewayOrder() }, google: { thinkingConfig: { thinkingBudget: 0 } } } }
+        : {}),
     });
     const out: Explanation = {
       text: text.trim(),

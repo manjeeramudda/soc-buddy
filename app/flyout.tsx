@@ -24,6 +24,11 @@ type Detail = {
   comments: Comment[];
   sumoUrl: string;
   containment: ContainmentOption[];
+  /** Whether this user's role may contain or comment (the server checks again). */
+  canContain?: boolean;
+  canComment?: boolean;
+  /** Kill switch (SOC_READ_ONLY=1): every write is off for everyone. */
+  readOnly?: boolean;
 };
 
 async function api<T>(url: string, body?: unknown): Promise<T> {
@@ -113,7 +118,7 @@ export function Flyout({ row, onClose, onChanged }: { row: QueueRow; onClose: ()
               <SumoVerdict triage={detail.triage} />
               <Timeline signals={detail.insight.signals} mitre={detail.insight.mitre} />
               <CompanyContext insight={detail.insight} />
-              <Comments id={row.id} comments={detail.comments} onAdded={addLocal} />
+              <Comments id={row.id} comments={detail.comments} onAdded={addLocal} readOnly={!!detail.readOnly} canComment={!!detail.canComment} />
             </>
           )}
         </div>
@@ -439,7 +444,19 @@ function Fields({ obj, highlight }: { obj: unknown; highlight?: string }) {
 
 // ── 5. Comments ─────────────────────────────────────────────────────────────
 
-function Comments({ id, comments, onAdded }: { id: string; comments: Comment[]; onAdded: (c: Comment) => void }) {
+function Comments({
+  id,
+  comments,
+  onAdded,
+  readOnly,
+  canComment,
+}: {
+  id: string;
+  comments: Comment[];
+  onAdded: (c: Comment) => void;
+  readOnly: boolean;
+  canComment: boolean;
+}) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -470,6 +487,12 @@ function Comments({ id, comments, onAdded }: { id: string; comments: Comment[]; 
         ))}
         {comments.length === 0 && <li className="text-zinc-500">No comments yet.</li>}
       </ul>
+      {readOnly || !canComment ? (
+        <p className="mt-3 text-xs text-zinc-500">
+          {readOnly ? "Read-only deployment: comments can't be added here." : "Your role can't add comments."}
+        </p>
+      ) : (
+        <>
       <label htmlFor={`comment-${id}`} className="sr-only">
         Add a comment
       </label>
@@ -491,6 +514,8 @@ function Comments({ id, comments, onAdded }: { id: string; comments: Comment[]; 
         </button>
         {error && <span className="text-xs text-red-300">{error}</span>}
       </div>
+        </>
+      )}
     </section>
   );
 }
@@ -607,7 +632,7 @@ function Footer({
       )}
       {error && <p className="text-xs text-red-300">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        {detail.containment.map((o) => (
+        {detail.canContain && detail.containment.map((o) => (
           <button
             key={o.type}
             onClick={() => {
@@ -622,7 +647,15 @@ function Footer({
             {o.target && <span className="ml-1 font-mono text-xs text-zinc-600">{o.target}</span>}
           </button>
         ))}
-        {detail.containment.length === 0 && (
+        {detail.readOnly && (
+          <span className="text-xs text-zinc-500">Read-only deployment: containment is turned off.</span>
+        )}
+        {!detail.readOnly && !detail.canContain && detail.containment.length > 0 && (
+          <span className="text-xs text-zinc-500">
+            Containment ({detail.containment.map((o) => o.label).join(", ")}) needs the responder role.
+          </span>
+        )}
+        {!detail.readOnly && detail.containment.length === 0 && (
           <span className="text-xs text-zinc-500">
             No containment offered: Sumo&apos;s verdict is <VerdictText v={detail.triage?.verdict ?? null} />.
           </span>

@@ -45,7 +45,7 @@ const VERDICTS = [
 ] as const;
 
 export type QueueRow = InsightRow & { verdict: Verdict | null; recommendedSeverity: string | null; commentCount: number };
-type QueueData = { insights: QueueRow[]; modelCallsToday: number };
+type QueueData = { insights: QueueRow[]; modelCallsToday: number; hosted?: boolean };
 
 const FILTERS = ["Awaiting review", "Reviewed", "All"] as const;
 type Filter = (typeof FILTERS)[number];
@@ -57,6 +57,38 @@ const byQueueOrder = (a: QueueRow, b: QueueRow) =>
   Number(a.commentCount > 0) - Number(b.commentCount > 0) ||
   rank(b.recommendedSeverity ?? b.severity) - rank(a.recommendedSeverity ?? a.severity) ||
   b.created.localeCompare(a.created);
+
+type Me = { analyst: string; roles: string[]; signedIn: boolean };
+
+/** Signed-in user, their role, and Sign out (Auth0). On a laptop without Auth0 it shows the local analyst. */
+function Who() {
+  const [me, setMe] = useState<Me | null>(null);
+  useEffect(() => {
+    fetch("/api/session")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setMe)
+      .catch(() => setMe(null));
+  }, []);
+  if (!me) return null;
+  const role = me.roles.includes("responder") ? "responder" : me.roles.includes("analyst") ? "analyst" : "no role";
+  return (
+    <span className="flex items-center gap-2">
+      <span className="text-zinc-300">{me.analyst}</span>
+      <span
+        title={role === "responder" ? "Can comment and run containment" : role === "analyst" ? "Can comment" : "Read only"}
+        className={`rounded border px-1.5 py-0.5 text-[11px] ${role === "responder" ? "border-orange-300/40 text-orange-200" : "border-zinc-700 text-zinc-400"}`}
+      >
+        {role}
+      </span>
+      {me.signedIn && (
+        // A plain link, not <Link>: logout is a full redirect through Auth0.
+        <a href="/auth/logout" className="text-zinc-400 underline-offset-2 hover:text-zinc-100 hover:underline">
+          Sign out
+        </a>
+      )}
+    </span>
+  );
+}
 
 /** One assistant for the whole page: the queue, the review flyout and the pop-up share it. */
 export default function Home() {
@@ -83,6 +115,10 @@ function Queue() {
   const load = useCallback(() => {
     fetch("/api/insights")
       .then(async (r) => {
+        // Session expired since the page loaded: back through sign-in. /auth/login is
+        // Auth0's redirect in the proxy, not a Next page, so it needs a full navigation.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        if (r.status === 401) return void window.location.assign("/auth/login");
         const body = await r.json();
         if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
         setData(body);
@@ -163,6 +199,7 @@ function Queue() {
             SOC Buddy
           </h1>
           <div className="flex items-center gap-4 text-xs text-zinc-400">
+            <Who />
             {loadedAt > 0 && (
               <span>Updated {new Date(loadedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
             )}
@@ -199,7 +236,7 @@ function Queue() {
                 </div>
               ))}
             </dl>
-            {data && (
+            {data && !data.hosted && (
               <p className="mt-3 border-t border-zinc-900 pt-2 text-xs text-zinc-500">
                 {data.modelCallsToday} model call{data.modelCallsToday === 1 ? "" : "s"} today (SOC Buddy summaries only)
               </p>
