@@ -9,6 +9,7 @@
  * Shapes mirror agent-backend/src/views.ts.
  */
 import { mitreLabel } from "@/lib/glossary";
+import { hasVerdict } from "@/lib/verdict";
 import { Decode, fmtTime, SeverityBadge, Term, toMs, VerdictText } from "./ui";
 
 export type TriageOutput = {
@@ -97,7 +98,7 @@ const Mitre = ({ tags }: { tags: string[] }) =>
 // ── Triage card ─────────────────────────────────────────────────────────────
 
 export function TriageCard({ v }: { v: TriageOutput }) {
-  const pct = v.confidence === null ? null : Math.round(v.confidence * 100);
+  const pct = v.confidence === null || !hasVerdict(v.verdict) ? null : Math.round(v.confidence * 100);
   return (
     <Card
       eyebrow={`Triage · ${v.insight.id} · ${v.insight.entity.value}`}
@@ -110,7 +111,7 @@ export function TriageCard({ v }: { v: TriageOutput }) {
       <div className="flex flex-wrap items-end gap-x-5 gap-y-2">
         <div>
           <p className="text-[11px] text-zinc-500">Sumo AI verdict</p>
-          <VerdictText v={v.verdict} className="text-base font-semibold" />
+          <VerdictText v={v.verdict} created={v.insight.created} className="text-base font-semibold" />
         </div>
         {pct !== null && (
           <div className="min-w-24">
