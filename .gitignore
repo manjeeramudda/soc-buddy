@@ -45,3 +45,4 @@ next-env.d.ts
 /agent-backend/data/
 /reference/
 /.amplify/
+/measure/results/
