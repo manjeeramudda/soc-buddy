@@ -6,16 +6,31 @@
  *  - soc-response (writes): containment, keyed on an idempotency key so a
  *    double click or a retry never acts twice.
  *
- * Credentials come from the default AWS chain (AWS_PROFILE locally). Adapted
- * from soc-agent-vercel/lib/customer/aws.ts without the Vercel OIDC branch,
- * since SOC Buddy runs on a laptop for now.
+ * Credentials:
+ *  - Laptop: the default AWS chain (AWS_PROFILE).
+ *  - AWS (Amplify): the default chain picks up the environment's IAM role.
+ *  - Vercel: OIDC federation. The function's Vercel OIDC token is exchanged
+ *    for short-lived credentials on AWS_ROLE_ARN, so no AWS keys are stored.
+ *    The role trusts only this project and environment, and may only invoke
+ *    these two Lambdas (production) or soc-enrichment (preview).
  */
 import "server-only";
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+import { awsCredentialsProvider } from "@vercel/functions/oidc";
 import { HttpError } from "./sumo";
 
 let client: LambdaClient | undefined;
-const lambda = () => (client ??= new LambdaClient({ region: process.env.AWS_REGION ?? "us-east-1" }));
+function lambda() {
+  if (client) return client;
+  const roleArn = process.env.AWS_ROLE_ARN;
+  if (process.env.VERCEL && !roleArn) throw new HttpError(500, "AWS_ROLE_ARN must be set on Vercel");
+  client = new LambdaClient({
+    region: process.env.AWS_REGION ?? "us-east-1",
+    // Undefined credentials = the default chain (laptop profile, or Amplify's role).
+    credentials: process.env.VERCEL && roleArn ? awsCredentialsProvider({ roleArn, roleSessionName: "soc-buddy" }) : undefined,
+  });
+  return client;
+}
 
 export async function invokeLambda<T>(functionName: "soc-enrichment" | "soc-response", payload: unknown): Promise<T> {
   let res;
