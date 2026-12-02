@@ -11,12 +11,18 @@
  * SDK retry types: every call here is one request/response from a route
  * handler, so errors carry an HTTP status and the route returns it.
  *
- * Reads are cached ("use cache") for a short time, shared by every user: they
+ * Reads are cached ("use cache: remote") for a short time, shared by every user: they
  * take only IDs, never the session, and the routes check sign-in and role
  * before calling them. Past `revalidate` the cached copy is served while a
  * fresh one loads in the background; past `expire` the next request waits for
  * Sumo. Errors throw, and a throw is never cached. addComment clears that
  * Insight's comments so a new comment shows at once.
+ *
+ * "remote", not plain "use cache": on the hosting platforms plain "use cache"
+ * output wasn't kept between requests (every queue load went to Sumo), because
+ * a platform can replace or disable the in-memory handler. "remote" uses the
+ * platform's shared cache where it has one (Vercel: Runtime Cache, per region,
+ * shared by all instances) and falls back to in-memory where it doesn't.
  */
 import "server-only";
 import { cacheLife, cacheTag, revalidateTag } from "next/cache";
@@ -247,30 +253,38 @@ async function fetchComments(id: string): Promise<Comment[]> {
 // the cached call fails, call Sumo once more directly: that either recovers
 // from a transient Sumo error or throws the real HttpError for the route.
 
+let cacheErrorLogged = false;
+
 async function cached<T>(viaCache: () => Promise<T>, direct: () => Promise<T>): Promise<T> {
   try {
     return await viaCache();
-  } catch {
+  } catch (err) {
+    // Usually a Sumo error (the direct call reports it). Log the first one per
+    // instance so a broken cache layer can't hide behind the fallback.
+    if (!cacheErrorLogged) {
+      cacheErrorLogged = true;
+      console.warn(`[soc-buddy] cached Sumo read failed, calling Sumo directly: ${err instanceof Error ? err.message : String(err)}`);
+    }
     return direct();
   }
 }
 
 async function cachedInsights(limit: number) {
-  "use cache";
+  "use cache: remote";
   cacheLife({ revalidate: 30, expire: 600 });
   cacheTag("insights");
   return fetchInsights(limit);
 }
 
 async function cachedInsight(id: string) {
-  "use cache";
+  "use cache: remote";
   cacheLife({ revalidate: 30, expire: 600 });
   cacheTag(`insight-${id}`);
   return fetchInsight(id);
 }
 
 async function cachedTriage(id: string) {
-  "use cache";
+  "use cache: remote";
   cacheTag(`triage-${id}`);
   const t = await fetchTriage(id);
   // A finished verdict rarely changes; one still running (or not started) is re-checked soon.
@@ -280,7 +294,7 @@ async function cachedTriage(id: string) {
 }
 
 async function cachedComments(id: string) {
-  "use cache";
+  "use cache: remote";
   cacheLife({ revalidate: 30, expire: 600 });
   cacheTag(`comments-${id}`);
   return fetchComments(id);
