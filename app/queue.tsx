@@ -12,7 +12,8 @@ import type { InsightRow, Verdict } from "@/lib/sumo";
 import { AskButton, AssistantProvider, scopeOf, useAssistant } from "./assistant";
 import { CHAT_OFFSET, ChatPanel } from "./chat";
 import { Flyout } from "./flyout";
-import { ago, isTyping, Logo, verdictLabel } from "./ui";
+import { ago, isTyping, Logo, verdictLabel, VerdictText } from "./ui";
+import { hasVerdict, triageStalled } from "@/lib/verdict";
 
 const SHORTCUTS: [string, string][] = [
   ["j / k", "next / previous insight (also while one is open)"],
@@ -366,8 +367,12 @@ function Queue() {
                       )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-4">
-                      <span className={i.verdict ? "text-zinc-100" : "text-zinc-500"}>{verdictLabel(i.verdict)}</span>
-                      {i.confidence !== null && (
+                      {triageStalled(i.verdict, i.created, loadedAt) ? (
+                        <VerdictText v={i.verdict} created={i.created} />
+                      ) : (
+                        <span className={i.verdict ? "text-zinc-100" : "text-zinc-500"}>{verdictLabel(i.verdict)}</span>
+                      )}
+                      {i.confidence !== null && hasVerdict(i.verdict) && (
                         <span className="ml-1.5 text-zinc-400 tabular-nums">{Math.round(i.confidence * 100)}%</span>
                       )}
                     </td>

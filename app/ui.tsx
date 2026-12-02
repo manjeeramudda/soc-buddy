@@ -2,7 +2,7 @@
 import { useId } from "react";
 import { decode } from "@/lib/glossary";
 import type { Verdict } from "@/lib/sumo";
-import { verdictLabel } from "@/lib/verdict";
+import { toMs, verdictLabel, verdictLabelAt } from "@/lib/verdict";
 
 /**
  * Text with security jargon underlined. Hover or focus a term for a one-line
@@ -74,12 +74,22 @@ export function SeverityBadge({ s }: { s: string }) {
   );
 }
 
-export function VerdictText({ v, className = "" }: { v: Verdict | string | null; className?: string }) {
-  return <span className={`${v ? (VERDICT_TONE[v] ?? "text-zinc-400") : "text-zinc-500"} ${className}`}>{verdictLabel(v)}</span>;
+/** Pass `created` (the Insight's) to show a triage that's been "in progress" too long as stalled. */
+export function VerdictText({ v, created, className = "" }: { v: Verdict | string | null; created?: string; className?: string }) {
+  const label = created ? verdictLabelAt(v, created) : verdictLabel(v);
+  const stalled = label !== verdictLabel(v);
+  const tone = stalled ? "text-amber-300" : v ? (VERDICT_TONE[v] ?? "text-zinc-400") : "text-zinc-500";
+  return (
+    <span
+      className={`${tone} ${className}`}
+      title={stalled ? "Sumo has reported this triage as in progress for over an hour. Review the signals yourself." : undefined}
+    >
+      {label}
+    </span>
+  );
 }
 
-/** Sumo returns some timestamps without a zone; they're UTC. */
-export const toMs = (iso: string) => Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
+export { toMs };
 
 export function ago(iso: string, now = Date.now()) {
   const m = Math.max(0, Math.round((now - toMs(iso)) / 60_000));

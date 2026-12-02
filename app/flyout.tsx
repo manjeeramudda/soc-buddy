@@ -16,7 +16,8 @@ import type { Comment, InsightDetail, Triage } from "@/lib/sumo";
 import type { QueueRow } from "./queue";
 import { mitreLabel } from "@/lib/glossary";
 import { handoffNote } from "@/lib/handoff";
-import { Decode, fmtTime, isTyping, SectionTitle, SeverityBadge, Term, VERDICT_TONE, VerdictText } from "./ui";
+import { triageStalled } from "@/lib/verdict";
+import { ago, Decode, fmtTime, isTyping, SectionTitle, SeverityBadge, Term, VERDICT_TONE, VerdictText } from "./ui";
 
 type Detail = {
   insight: InsightDetail;
@@ -115,7 +116,7 @@ export function Flyout({ row, onClose, onChanged }: { row: QueueRow; onClose: ()
           {detail && (
             <>
               <PlainEnglish id={row.id} onLoaded={setExplanation} />
-              <SumoVerdict triage={detail.triage} />
+              <SumoVerdict triage={detail.triage} created={detail.insight.created} />
               <Timeline signals={detail.insight.signals} mitre={detail.insight.mitre} />
               <CompanyContext insight={detail.insight} />
               <Comments id={row.id} comments={detail.comments} onAdded={addLocal} readOnly={!!detail.readOnly} canComment={!!detail.canComment} />
@@ -192,7 +193,7 @@ function PlainEnglish({ id, onLoaded }: { id: string; onLoaded: (e: Explanation)
 
 // ── 2. Sumo's verdict ───────────────────────────────────────────────────────
 
-function SumoVerdict({ triage }: { triage: Triage | null }) {
+function SumoVerdict({ triage, created }: { triage: Triage | null; created: string }) {
   // Sumo's evidence is long; the plain-English card above is the short read.
   // Titles stay visible, details open on demand.
   const [open, setOpen] = useState<Set<number>>(() => new Set());
@@ -237,13 +238,19 @@ function SumoVerdict({ triage }: { triage: Triage | null }) {
         )}
       </div>
       <p className="mt-2">
-        <VerdictText v={triage.verdict} className="text-base font-semibold" />
+        <VerdictText v={triage.verdict} created={created} className="text-base font-semibold" />
         {triage.recommendedSeverity && (
           <span className="ml-2 text-zinc-400">
             · recommends severity <SeverityBadge s={triage.recommendedSeverity} />
           </span>
         )}
       </p>
+      {triageStalled(triage.verdict, created) && (
+        <p className="mt-1 text-xs text-zinc-400">
+          Sumo started triaging this Insight {ago(created)} ago and hasn&apos;t finished. Sumo&apos;s API can&apos;t restart it;
+          review the signals below, or check the Insight in Sumo.
+        </p>
+      )}
       {items.length > 0 && (
         <p className="mt-1 text-xs text-zinc-500">
           {items.length} evidence item{items.length === 1 ? "" : "s"} · click one for Sumo&apos;s reasoning and root cause

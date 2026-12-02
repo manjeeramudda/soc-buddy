@@ -5,12 +5,12 @@
  * tool, so both produce the same note.
  */
 import type { Comment, InsightRow, Triage } from "./sumo";
-import { verdictLabel } from "./verdict";
+import { hasVerdict, verdictLabelAt } from "./verdict";
 
 const stripTicks = (s: string) => s.replace(/`/g, "");
 
 export function handoffNote(
-  row: Pick<InsightRow, "readableId" | "name" | "entity" | "severity" | "confidence">,
+  row: Pick<InsightRow, "readableId" | "name" | "entity" | "severity" | "confidence" | "created">,
   detail: { triage: Triage | null; comments: Comment[]; sumoUrl: string },
   summary: string | null,
 ) {
@@ -23,7 +23,7 @@ export function handoffNote(
   return [
     `*${row.readableId} · ${row.name}*`,
     `Entity: ${row.entity.value} (${row.entity.type})`,
-    `Sumo AI verdict: ${verdictLabel(t?.verdict ?? null)} · severity ${sev}${row.confidence !== null ? ` · confidence ${Math.round(row.confidence * 100)}%` : ""}`,
+    `Sumo AI verdict: ${verdictLabelAt(t?.verdict ?? null, row.created)} · severity ${sev}${row.confidence !== null && hasVerdict(t?.verdict ?? null) ? ` · confidence ${Math.round(row.confidence * 100)}%` : ""}`,
     "",
     ...(summary ? [`Summary: ${summary}`] : []),
     ...(t?.keyEvidence.length ? ["", "Key evidence:", ...t.keyEvidence.slice(0, 3).map((e) => `- ${stripTicks(e.title)}`)] : []),
