@@ -32,7 +32,7 @@ The same commit runs on both platforms. Only the hosting differs.
 
 ## Limits
 
-- Lab data only: no real users, so no field INP. For field data both apps would need the same RUM reporting.
+- The numbers above are lab data. Since 2026-12-06 both apps send the same real-user data (LCP, TTFB, INP, CLS, FCP) to CloudWatch RUM, app monitor `soc-buddy` in us-east-1 (`aws/rum.yaml`, `instrumentation-client.ts`). Compare the platforms by the `domain` field: soc-buddy.amplify.app vs soc-buddy.vercel.app.
 - One client location; results from other regions may differ.
 - Amplify's free Basic plan and Vercel's Hobby plan; paid tiers can change limits, not the architecture.
 - Small samples. Treat differences of a few milliseconds as noise.

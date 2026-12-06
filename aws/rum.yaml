@@ -1,0 +1,86 @@
+# CloudWatch RUM for SOC Buddy: field Core Web Vitals (LCP, TTFB, INP, CLS)
+# from real browsers, on both deployments, so the AWS vs Vercel comparison
+# has the same real-user data on each side.
+#
+# Deploy (us-east-1):
+#   aws cloudformation deploy --region us-east-1 --stack-name soc-buddy-rum \
+#     --template-file aws/rum.yaml --capabilities CAPABILITY_NAMED_IAM
+#
+# Delete afterwards:
+#   aws cloudformation delete-stack --region us-east-1 --stack-name soc-buddy-rum
+#
+# Cost: about $1 per 100,000 events. Performance telemetry is ~15-20 events
+# per page view (page load, web vitals, and up to 10 resource timings), so a
+# few dollars a month at this traffic.
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: SOC Buddy - CloudWatch RUM app monitor and anonymous browser identity
+
+Parameters:
+  Domains:
+    Type: CommaDelimitedList
+    Default: "soc-buddy.amplify.app,soc-buddy.vercel.app,localhost"
+    Description: Hosts the app monitor accepts page data from (localhost is for checking a local production build)
+
+Resources:
+  # DECISION: anonymous (unauthenticated) Cognito identities, enhanced flow
+  # only. Browsers get credentials that can do one thing: send events to
+  # this one app monitor.
+  IdentityPool:
+    Type: AWS::Cognito::IdentityPool
+    Properties:
+      IdentityPoolName: soc_buddy_rum
+      AllowUnauthenticatedIdentities: true
+      AllowClassicFlow: false
+
+  GuestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: soc-buddy-rum-guest
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: cognito-identity.amazonaws.com }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals: { "cognito-identity.amazonaws.com:aud": !Ref IdentityPool }
+              ForAnyValue:StringLike: { "cognito-identity.amazonaws.com:amr": unauthenticated }
+      Policies:
+        - PolicyName: put-rum-events
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: rum:PutRumEvents
+                Resource: !Sub arn:aws:rum:${AWS::Region}:${AWS::AccountId}:appmonitor/soc-buddy
+
+  IdentityPoolRoles:
+    Type: AWS::Cognito::IdentityPoolRoleAttachment
+    Properties:
+      IdentityPoolId: !Ref IdentityPool
+      Roles: { unauthenticated: !GetAtt GuestRole.Arn }
+
+  # DECISION: performance only (no error or HTTP capture, so no request URLs
+  # or alert data leave the page), every session, no cookies.
+  AppMonitor:
+    Type: AWS::RUM::AppMonitor
+    Properties:
+      Name: soc-buddy
+      DomainList: !Ref Domains
+      CwLogEnabled: false
+      AppMonitorConfiguration:
+        AllowCookies: false
+        EnableXRay: false
+        SessionSampleRate: 1
+        Telemetries: [performance]
+        IdentityPoolId: !Ref IdentityPool
+        GuestRoleArn: !GetAtt GuestRole.Arn
+
+Outputs:
+  AppMonitorId:
+    Value: !GetAtt AppMonitor.Id
+    Description: Goes in lib/rum.ts (public, safe to ship to browsers)
+  IdentityPoolId:
+    Value: !Ref IdentityPool
+    Description: Goes in lib/rum.ts (public, safe to ship to browsers)
