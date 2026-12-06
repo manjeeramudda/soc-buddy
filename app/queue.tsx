@@ -45,17 +45,29 @@ const VERDICTS = [
   { v: "INCONCLUSIVE", bar: "bg-zinc-500", text: "text-zinc-300" },
 ] as const;
 
-export type QueueRow = InsightRow & { verdict: Verdict | null; recommendedSeverity: string | null; commentCount: number };
+export type QueueRow = InsightRow & {
+  verdict: Verdict | null;
+  recommendedSeverity: string | null;
+  /** Sumo didn't answer the triage lookup: the verdict is unknown, not "not triaged". */
+  triageUnavailable?: boolean;
+  commentCount: number;
+  /** Sumo didn't answer the comments lookup: whether it's been reviewed is unknown. */
+  commentsUnavailable?: boolean;
+};
 type QueueData = { insights: QueueRow[]; modelCallsToday: number; hosted?: boolean };
 
 const FILTERS = ["Awaiting review", "Reviewed", "All"] as const;
 type Filter = (typeof FILTERS)[number];
 
-const matches = (f: Filter, i: QueueRow) => f === "All" || (f === "Reviewed" ? i.commentCount > 0 : i.commentCount === 0);
+const reviewed = (i: QueueRow) => i.commentCount > 0;
+/** No comments, and we know that because Sumo answered. */
+const awaitingReview = (i: QueueRow) => !i.commentsUnavailable && i.commentCount === 0;
+
+const matches = (f: Filter, i: QueueRow) => f === "All" || (f === "Reviewed" ? reviewed(i) : awaitingReview(i));
 
 /** Highest severity Sumo's AI recommends first (falling back to the Insight's own), then newest. Awaiting review before reviewed. */
 const byQueueOrder = (a: QueueRow, b: QueueRow) =>
-  Number(a.commentCount > 0) - Number(b.commentCount > 0) ||
+  Number(!awaitingReview(a)) - Number(!awaitingReview(b)) ||
   rank(b.recommendedSeverity ?? b.severity) - rank(a.recommendedSeverity ?? a.severity) ||
   b.created.localeCompare(a.created);
 
@@ -140,7 +152,8 @@ function Queue() {
     [insights, filter],
   );
   const openCount = insights.filter((i) => i.status !== "Closed").length;
-  const awaiting = insights.filter((i) => i.commentCount === 0).length;
+  const awaiting = insights.filter(awaitingReview).length;
+  const unavailable = insights.filter((i) => i.triageUnavailable || i.commentsUnavailable).length;
   const verdictCounts = VERDICTS.map((x) => ({ ...x, n: insights.filter((i) => i.verdict === x.v).length }));
   const triaged = verdictCounts.reduce((s, x) => s + x.n, 0);
   const open = insights.find((i) => i.id === openId) ?? null;
@@ -251,6 +264,17 @@ function Queue() {
           </div>
         )}
 
+        {data && unavailable > 0 && (
+          <div role="status" className="mt-6 flex items-center justify-between gap-4 rounded-md border border-amber-400/30 bg-amber-400/5 px-4 py-2.5 text-xs text-amber-200">
+            <span>
+              Sumo didn&apos;t answer for {unavailable} of {insights.length} Insights, so their verdict or review state is unknown.
+            </span>
+            <button onClick={load} className="shrink-0 rounded border border-amber-400/40 px-2 py-1 hover:border-amber-300">
+              Retry
+            </button>
+          </div>
+        )}
+
         <section className="pb-7 pt-8">
           <div>
             <div className="text-xs text-zinc-400">Awaiting review</div>
@@ -317,7 +341,7 @@ function Queue() {
               )}
               {rows.map((i, n) => {
                 const sev = i.recommendedSeverity ?? i.severity;
-                const awaitingReview = i.commentCount === 0;
+                const awaiting = awaitingReview(i);
                 return (
                   <tr
                     key={i.id}
@@ -332,7 +356,7 @@ function Queue() {
                       <div className="flex items-center gap-2.5 pr-2">
                         <span
                           aria-hidden
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${awaitingReview ? "bg-sky-400" : "bg-zinc-700"}`}
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${awaiting ? "bg-sky-400" : "bg-zinc-700"}`}
                         />
                         <div>
                           <button
@@ -346,7 +370,11 @@ function Queue() {
                           </button>
                           <div className="mt-0.5 font-mono text-[11px] text-zinc-400">
                             {i.readableId} ·{" "}
-                            {awaitingReview ? "awaiting review" : `${i.commentCount} comment${i.commentCount === 1 ? "" : "s"}`}
+                            {i.commentsUnavailable
+                              ? "comments unavailable"
+                              : awaiting
+                                ? "awaiting review"
+                                : `${i.commentCount} comment${i.commentCount === 1 ? "" : "s"}`}
                           </div>
                         </div>
                         {/* Shown on hover, keyboard focus, or when the row is highlighted; beside the name so the assistant pop-up never covers it. */}
@@ -367,7 +395,11 @@ function Queue() {
                       )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-4">
-                      {triageStalled(i.verdict, i.created, loadedAt) ? (
+                      {i.triageUnavailable ? (
+                        <span className="text-amber-300" title="Sumo didn't answer the triage lookup. Retry, or open the Insight.">
+                          Triage unavailable
+                        </span>
+                      ) : triageStalled(i.verdict, i.created, loadedAt) ? (
                         <VerdictText v={i.verdict} created={i.created} />
                       ) : (
                         <span className={i.verdict ? "text-zinc-100" : "text-zinc-500"}>{verdictLabel(i.verdict)}</span>

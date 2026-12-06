@@ -19,20 +19,57 @@ import type { InsightDetail, Triage } from "./sumo";
 const offered = (insight: InsightDetail, triage: Triage | null) =>
   readOnly() ? [] : containmentFor(insight.entity, triage?.verdict);
 
-/** The queue: Sumo's Insights, each with Sumo's own AI verdict and comment count. No model call. */
+/**
+ * How many Insights the queue looks up at once (two Sumo calls each: triage
+ * and comments). Sumo has no batch endpoint for either, so an uncached queue
+ * of 25 used to send 50 calls in one burst and Sumo rate-limited some of them.
+ */
+const QUEUE_CONCURRENCY = 6;
+
+/** Runs `fn` over `items`, at most `limit` at a time, keeping the order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const n = next++;
+      out[n] = await fn(items[n]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/**
+ * The queue: Sumo's Insights, each with Sumo's own AI verdict and comment count. No model call.
+ *
+ * DECISION: a lookup Sumo didn't answer is reported as unavailable, never as
+ * "not triaged" or "no comments". Hiding the failure made the same queue
+ * show different verdict counts on different loads and platforms.
+ */
 export async function loadQueue() {
   const insights = await listInsights();
-  const [triages, comments] = await Promise.all([
-    Promise.all(insights.map((i) => getTriage(i.id).catch(() => null))),
-    Promise.all(insights.map((i) => getComments(i.id).catch(() => []))),
-  ]);
+  const looked = await mapLimit(insights, QUEUE_CONCURRENCY, async (i) => {
+    const [triage, comments] = await Promise.all([
+      getTriage(i.id).then((t) => ({ ok: true as const, t }), () => ({ ok: false as const, t: null })),
+      getComments(i.id).then((c) => ({ ok: true as const, c }), () => ({ ok: false as const, c: [] })),
+    ]);
+    return { triage, comments };
+  });
+  const failed = looked.filter((l) => !l.triage.ok || !l.comments.ok).length;
+  if (failed) console.warn(`[soc-buddy] queue: Sumo didn't answer for ${failed} of ${insights.length} Insights`);
   return {
-    insights: insights.map((i, n) => ({
-      ...i,
-      verdict: triages[n]?.verdict ?? null,
-      recommendedSeverity: triages[n]?.recommendedSeverity ?? null,
-      commentCount: comments[n].length,
-    })),
+    insights: insights.map((i, n) => {
+      const { triage, comments } = looked[n];
+      return {
+        ...i,
+        verdict: triage.t?.verdict ?? null,
+        recommendedSeverity: triage.t?.recommendedSeverity ?? null,
+        triageUnavailable: !triage.ok,
+        commentCount: comments.c.length,
+        commentsUnavailable: !comments.ok,
+      };
+    }),
     modelCallsToday: modelCallsToday(),
     // Hosted: the counter is per instance, so the UI hides it.
     hosted: hosted(),

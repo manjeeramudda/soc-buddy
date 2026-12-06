@@ -16,6 +16,9 @@ const SEVERITY_RANK: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2,
 const VERDICT_RANK: Record<string, number> = { MALICIOUS: 3, SUSPICIOUS: 2, INCONCLUSIVE: 1 };
 const sev = (s: string | null | undefined) => SEVERITY_RANK[s ?? ""] ?? 0;
 
+/** No comments, and we know that because Sumo answered. */
+const awaitingReview = (r: QueueRow) => !r.commentsUnavailable && r.commentCount === 0;
+
 /**
  * The queue's own order (awaiting review first, then the severity Sumo's AI
  * recommends, then newest), with Sumo's verdict as a tie-breaker. Computed
@@ -23,7 +26,7 @@ const sev = (s: string | null | undefined) => SEVERITY_RANK[s ?? ""] ?? 0;
  */
 export function byUrgency(a: QueueRow, b: QueueRow) {
   return (
-    Number(a.commentCount > 0) - Number(b.commentCount > 0) ||
+    Number(!awaitingReview(a)) - Number(!awaitingReview(b)) ||
     sev(b.recommendedSeverity ?? b.severity) - sev(a.recommendedSeverity ?? a.severity) ||
     (VERDICT_RANK[b.verdict ?? ""] ?? 0) - (VERDICT_RANK[a.verdict ?? ""] ?? 0) ||
     (b.confidence ?? 0) - (a.confidence ?? 0) ||
@@ -37,10 +40,10 @@ const compactRow = (r: QueueRow, rank?: number) => ({
   name: r.name,
   entity: `${r.entity.type} ${r.entity.value}`,
   severity: r.recommendedSeverity && r.recommendedSeverity !== r.severity ? `${r.recommendedSeverity} (Sumo AI, was ${r.severity})` : r.severity,
-  sumoVerdict: r.verdict ?? "not triaged",
+  sumoVerdict: r.triageUnavailable ? "unknown (Sumo didn't answer; not the same as not triaged)" : (r.verdict ?? "not triaged"),
   confidence: r.confidence,
   status: r.status,
-  reviewed: r.commentCount > 0,
+  reviewed: r.commentsUnavailable ? "unknown (Sumo didn't answer)" : r.commentCount > 0,
   created: r.created,
   signals: r.signalCount,
 });
@@ -69,7 +72,7 @@ export const tools = {
     }),
     execute: async ({ filter, limit }) => {
       const rows = (await app.queue())
-        .filter((r) => filter === "all" || (filter === "reviewed" ? r.commentCount > 0 : r.commentCount === 0))
+        .filter((r) => filter === "all" || (filter === "reviewed" ? r.commentCount > 0 : awaitingReview(r)))
         .toSorted(byUrgency);
       return { total: rows.length, ...wrap(rows.slice(0, limit).map((r, n) => compactRow(r, n + 1))) };
     },

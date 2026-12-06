@@ -73,6 +73,9 @@ export type QueueRow = {
   entity: { type: string; value: string };
   signalCount: number;
   commentCount: number;
+  /** Sumo didn't answer the triage or comments lookup for this row. */
+  triageUnavailable?: boolean;
+  commentsUnavailable?: boolean;
   summary: string;
 };
 
@@ -101,6 +104,8 @@ export type InsightDetail = {
   comments: { id: string; author: string; time: string; body: string }[];
   sumoUrl: string;
   containment: { type: string; label: string; target: string | null }[];
+  /** The deployment has containment and comments turned off (SOC_READ_ONLY). */
+  readOnly?: boolean;
 };
 
 export type Summary = { text: string; source: "model" | "sumo"; model: string; cached: boolean; error?: string };

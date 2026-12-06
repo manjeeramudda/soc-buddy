@@ -48,14 +48,31 @@ function config() {
   };
 }
 
+/**
+ * DECISION: a read that Sumo rate-limits (429) or fails with a 5xx is retried
+ * once after a short random wait. Without it, a queue load that fans out to
+ * every Insight lost a few rows to 429 on each uncached load (2 of 25 in one
+ * test burst), and those rows silently showed as untriaged. Writes are not
+ * retried here, because a comment that did post must not post twice.
+ */
+const RETRY_WAIT_MS = [400, 1200] as const;
+
 /** Returns null on 404 when `allow404` is set. */
 async function sec<T>(path: string, init: RequestInit = {}, allow404 = false): Promise<T | null> {
   const { base, auth } = config();
-  const res = await fetch(`${base}/api/sec/v1${path}`, {
-    ...init,
-    cache: "no-store",
-    headers: { authorization: auth, accept: "application/json", "content-type": "application/json", ...init.headers },
-  });
+  const send = () =>
+    fetch(`${base}/api/sec/v1${path}`, {
+      ...init,
+      cache: "no-store",
+      headers: { authorization: auth, accept: "application/json", "content-type": "application/json", ...init.headers },
+    });
+  let res = await send();
+  const isRead = !init.method || init.method === "GET";
+  if (isRead && (res.status === 429 || res.status >= 500)) {
+    const [min, max] = RETRY_WAIT_MS;
+    await new Promise((r) => setTimeout(r, min + Math.random() * (max - min)));
+    res = await send();
+  }
   if (res.status === 404 && allow404) return null;
   if (!res.ok) {
     const status = res.status === 429 || res.status >= 500 ? 502 : res.status;
@@ -287,9 +304,11 @@ async function cachedTriage(id: string) {
   "use cache: remote";
   cacheTag(`triage-${id}`);
   const t = await fetchTriage(id);
-  // A finished verdict rarely changes; one still running (or not started) is re-checked soon.
+  // A triage still running (or not started) is re-checked soon. A finished one
+  // gets the same 30 s as the other reads: Sumo can re-triage an Insight, and
+  // a 5-minute window let a withdrawn verdict outlive Sumo's own state.
   const settled = t && t.verdict !== "IN_PROGRESS" && t.verdict !== "NOT_STARTED";
-  cacheLife(settled ? { revalidate: 300, expire: 86_400 } : { revalidate: 15, expire: 60 });
+  cacheLife(settled ? { revalidate: 30, expire: 86_400 } : { revalidate: 15, expire: 60 });
   return t;
 }
 
@@ -305,6 +324,13 @@ export const getInsight = (id: string) => cached(() => cachedInsight(id), () => 
 /** Sumo's AI triage, or null if Sumo hasn't triaged this Insight. */
 export const getTriage = (id: string) => cached(() => cachedTriage(id), () => fetchTriage(id));
 export const getComments = (id: string) => cached(() => cachedComments(id), () => fetchComments(id));
+
+/**
+ * Uncached reads, for decisions that act on the customer's systems.
+ * Containment checks Sumo's verdict as it is now, never a cached copy.
+ */
+export const getInsightNow = fetchInsight;
+export const getTriageNow = fetchTriage;
 
 export async function addComment(id: string, body: string): Promise<Comment> {
   const res = await sec<{ data: RawComment }>(`/insights/${encodeURIComponent(id)}/comments`, {
