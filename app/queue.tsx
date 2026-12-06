@@ -54,7 +54,7 @@ export type QueueRow = InsightRow & {
   /** Sumo didn't answer the comments lookup: whether it's been reviewed is unknown. */
   commentsUnavailable?: boolean;
 };
-type QueueData = { insights: QueueRow[]; modelCallsToday: number; hosted?: boolean };
+export type QueueData = { insights: QueueRow[]; modelCallsToday: number; hosted?: boolean };
 
 const FILTERS = ["Awaiting review", "Reviewed", "All"] as const;
 type Filter = (typeof FILTERS)[number];
@@ -103,21 +103,29 @@ function Who() {
   );
 }
 
-/** One assistant for the whole page: the queue, the review flyout and the pop-up share it. */
-export default function Home() {
+/**
+ * One assistant for the whole page: the queue, the review flyout and the pop-up share it.
+ *
+ * `initial` is the queue the server streamed with the page (app/page.tsx), so the
+ * table is in the first response instead of waiting for JS and a second request.
+ * Null means the server couldn't load it (no session, Sumo error) and the browser
+ * fetches /api/insights as before. `deferred` is the prerendered shell shown while
+ * the server's queue streams in: it renders the frame and fetches nothing.
+ */
+export default function Home({ initial = null, deferred = false }: { initial?: QueueData | null; deferred?: boolean }) {
   return (
     <AssistantProvider>
-      <Queue />
+      <Queue initial={initial} deferred={deferred} />
     </AssistantProvider>
   );
 }
 
-function Queue() {
-  const [data, setData] = useState<QueueData | null>(null);
+function Queue({ initial, deferred }: { initial: QueueData | null; deferred: boolean }) {
+  const [data, setData] = useState<QueueData | null>(initial);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("Awaiting review");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [loadedAt, setLoadedAt] = useState(0);
+  const [loadedAt, setLoadedAt] = useState(() => (initial ? Date.now() : 0));
   const assistant = useAssistant();
   const chatOpen = assistant.open;
   // The assistant floats over the queue; the review flyout sits to its left when both are open.
@@ -141,7 +149,10 @@ function Queue() {
       .catch((e: Error) => setError(e.message));
   }, []);
 
-  useEffect(load, [load]);
+  // Fetch on mount only when the server didn't send the queue with the page.
+  useEffect(() => {
+    if (!deferred && !initial) load();
+  }, [deferred, initial, load]);
 
   const insights = useMemo(() => data?.insights ?? [], [data]);
   // Highest severity Sumo's AI recommends first (falling back to the
@@ -215,7 +226,8 @@ function Queue() {
           <div className="flex items-center gap-4 text-xs text-zinc-400">
             <Who />
             {loadedAt > 0 && (
-              <span>Updated {new Date(loadedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+              // The server and the browser format this in their own timezones; the browser's wins.
+              <span suppressHydrationWarning>Updated {new Date(loadedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
             )}
             <button
               onClick={() => setShowKeys((s) => !s)}

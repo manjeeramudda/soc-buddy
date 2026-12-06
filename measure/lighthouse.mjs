@@ -8,8 +8,10 @@
  * median of each metric. Lab data has no real users, so INP isn't available;
  * Total Blocking Time is its lab stand-in.
  *
- * The page is a static shell that loads the queue from /api/insights (Sumo),
- * so LCP includes that wait on both platforms.
+ * The page's frame is prerendered and the queue (Sumo) streams into the same
+ * response. Before 2026-12-06 the queue loaded from /api/insights after the
+ * JavaScript; then LCP was a shell element painted before the queue arrived,
+ * and only Speed Index reflected the Sumo wait.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";

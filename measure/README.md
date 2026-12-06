@@ -14,7 +14,7 @@ The same commit runs on both platforms. Only the hosting differs.
 1. **Page experience (lab Core Web Vitals)**: `node measure/lighthouse.mjs [runs] [mobile]`
    - Lighthouse 13.6 on the signed-in queue page, desktop by default (add `mobile` for Lighthouse's throttled mobile run), median of 5 runs. Both apps get a few warm-up requests first, so a cold start isn't in the first run (cold starts are measured separately).
    - Metrics: TTFB, FCP, LCP, Total Blocking Time (the lab stand-in for INP), CLS, Speed Index.
-   - The page is a static shell that loads the queue from `/api/insights`, which waits on Sumo. LCP includes that wait on both platforms.
+   - Since 2026-12-06 the page's frame is prerendered and the queue streams into the same response (Partial Prerendering), instead of loading from `/api/insights` after the JavaScript. The numbers below are from before that change. Before it, LCP did not include the Sumo wait: the largest element is part of the shell and is painted before the queue arrives. Speed Index (how fast the whole page fills in) does reflect it. Measured on Vercel before and after caching Sumo reads (2026-12-02): LCP 1,024 → 1,007 ms, Speed Index 667 → 460 ms.
 2. **Server latency under load (warm)**: `node measure/load.mjs`
    - `session`: signed-in `GET /api/session` at concurrency 1, 10 and 50. No upstream calls, so it shows the platform and the auth check alone.
    - `agent-health`: the agent's `/health` at the same concurrency. Platform only.

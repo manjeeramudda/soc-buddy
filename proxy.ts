@@ -8,6 +8,13 @@
  *
  * /api/agent/* is excluded: the agent backend calls it with the service
  * token, which those routes check themselves.
+ *
+ * "/" is excluded too, so its prerendered frame comes straight from the CDN.
+ * That frame holds no data. The queue streamed into it checks requireUser()
+ * itself (app/page.tsx), and every /api/* call still passes through here, which
+ * is also where the Auth0 session keeps rolling.
+ *
+ * /api/warm is excluded: Vercel's scheduler calls it with CRON_SECRET.
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { auth0, auth0Configured } from "@/lib/auth0";
@@ -29,5 +36,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|sitemap.xml|robots.txt|api/agent/).*)"],
+  // `.+` (not `.*`): the root path "/" doesn't match, so the CDN serves it.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|sitemap.xml|robots.txt|api/agent/|api/warm).+)"],
 };
