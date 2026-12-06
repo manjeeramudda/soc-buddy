@@ -39,6 +39,7 @@ export function ChatPanel({ reviewing }: { reviewing: InsightScope | null }) {
       {/* Mounted on first open, then kept while hidden so threads survive closing. */}
       {active && <Panel />}
       <button
+        data-assistant-keep
         onClick={launch}
         aria-expanded={open}
         aria-label={open ? "Close Ask SOC Buddy" : reviewing ? `Ask about ${reviewing.readableId}` : "Ask SOC Buddy"}
@@ -83,7 +84,22 @@ function Panel() {
   const [tab, setTab] = useState<"chat" | "history" | "audit">("chat");
   const [status, setStatus] = useState<Status | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const [shownId, setShownId] = useState(active?.id);
+
+  // A press anywhere outside the pop-up closes it. The thread and any answer
+  // still streaming are kept; reopening shows them. The launcher and the "Ask"
+  // buttons (data-assistant-keep) open or rescope it, so they don't count.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      if (!t || panelRef.current?.contains(t) || t.closest("[data-assistant-keep]")) return;
+      close();
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [open, close]);
 
   // A new or different thread (e.g. "Ask about this Insight") shows the conversation.
   if (active?.id !== shownId) {
@@ -123,6 +139,7 @@ function Panel() {
     // A pop-up above the corner launcher. The review flyout shifts left of
     // it (--chat-w, set by the queue).
     <aside
+      ref={panelRef}
       hidden={!open}
       aria-label="Ask SOC Buddy"
       className="fixed bottom-[4.5rem] right-4 z-30 flex flex-col overflow-hidden rounded-lg border border-zinc-700/70 bg-zinc-900 text-sm text-zinc-100 shadow-2xl shadow-black/70"

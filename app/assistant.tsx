@@ -126,6 +126,7 @@ export function AskButton({ row, compact = false, className = "" }: { row: Scope
   const { askAbout } = useAssistant();
   return (
     <button
+      data-assistant-keep
       onClick={(e) => {
         e.stopPropagation();
         askAbout(scopeOf(row));
