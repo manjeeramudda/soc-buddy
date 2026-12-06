@@ -82,7 +82,8 @@ All require the service token (`lib/service.ts`). None of them can comment, cont
 
 - **One panel for the whole app** (`app/assistant.tsx`). "Ask" on each queue row (on hover, focus or when highlighted) and the corner chat icon while an Insight is open open it scoped to that Insight. In the queue, `a` asks about the highlighted or open Insight and `Shift+A` about the whole queue.
 - **Threads.** Asking about a different Insight starts a fresh thread. Earlier threads stay in the panel's **History** tab, each with its own messages. The context chip (`INSIGHT-2 · jchen · Credential Access`) has an × that returns the thread to the whole queue.
-- **Scope loading** (`src/scope.ts`). For a scoped turn, the backend loads the Insight through the app API (signals with entities and record text, Sumo triage, MITRE, the cached summary) and adds it to the instructions inside `<untrusted_alert_data>`. The analyst pastes nothing.
+- **Scope loading** (`src/scope.ts`). For a scoped turn, the backend loads the Insight through the app API (signals with entities and record text, Sumo triage, MITRE, the cached summary, the last 10 comments, and up to 6 company-context lookups: the same ones the review panel offers) and adds it to the instructions inside `<untrusted_alert_data>`. The analyst pastes nothing.
+- **Next steps.** The scope also carries `sumoTriageState` (finished, in progress, or stalled after an hour), a `containmentNote` saying why containment is or isn't offered, and `nextStepOptions`. For "what should I do next?" the agent answers with 1–3 steps from those options, each tied to one fact from the evidence, and never tells the analyst to wait on a stalled triage.
 - **Audit.** Every event in a scoped turn carries `insightId`.
 
 ## Generative UI (view tools)
