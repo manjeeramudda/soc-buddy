@@ -193,8 +193,16 @@ const uniq = (xs: unknown[]) => [...new Set(xs.filter((x): x is string => typeof
 
 // ── Calls ───────────────────────────────────────────────────────────────────
 
+/**
+ * DECISION: the queue asks Sumo for open Insights only. Closed ones are done
+ * work, and each queue row costs two more Sumo calls (triage and comments).
+ * "Not closed" rather than a list of open statuses, so a status Sumo adds
+ * later still shows up.
+ */
+const OPEN_ONLY = encodeURIComponent('-status:"closed"');
+
 async function fetchInsights(limit: number): Promise<InsightRow[]> {
-  const res = await sec<{ data: { objects: RawInsight[] } }>(`/insights?limit=${limit}`);
+  const res = await sec<{ data: { objects: RawInsight[] } }>(`/insights?limit=${limit}&q=${OPEN_ONLY}`);
   return (res?.data.objects ?? []).map(row);
 }
 
