@@ -2,7 +2,9 @@
 
 A review console for **Sumo Logic Cloud SIEM** Insights. It shows the analysis Sumo already did and doesn't investigate again.
 
-SOC Buddy is the lighter alternative to [soc-agent-vercel](https://github.com/manjeeramudda/soc-agent-vercel). That project's agent re-investigates every Insight: a durable workflow, about 7 model calls, Sumo searches and Lambda lookups. While building it, we found that Sumo's own **AI SOC Analyst** already triages each Insight, with a verdict, a recommended severity, and key evidence with root cause. SOC Buddy reads that triage instead of repeating it.
+The obvious design is an agent that re-investigates every Insight: a durable workflow, about 7 model calls, Sumo searches and Lambda lookups. But Sumo's own **AI SOC Analyst** already triages each Insight, with a verdict, a recommended severity, and key evidence with root cause. SOC Buddy reads that triage instead of repeating it.
+
+**Live:** [soc-buddy.vercel.app](https://soc-buddy.vercel.app) (Vercel) and [soc-buddy.amplify.app](https://soc-buddy.amplify.app) (AWS Amplify), from the same code. Both need a sign-in.
 
 **Architecture:** see [docs/architecture.md](docs/architecture.md) for the system diagram and the request flows.
 
@@ -37,53 +39,33 @@ SOC Buddy is the lighter alternative to [soc-agent-vercel](https://github.com/ma
 
 ## SOC Buddy vs. the re-investigating agent
 
-| | soc-agent-vercel (agent) | SOC Buddy |
+| | Re-investigating agent | SOC Buddy |
 |---|---|---|
 | Who does the analysis | The agent: Sumo searches + Lambda + model reasoning | Sumo's AI SOC Analyst (already done) |
 | Model calls per alert | ~7, plus tool calls | 1 (plain-English rewrite), cached |
-| Time to first useful view | 20–60 s per run on a cloud model | under 1 s for Sumo's verdict; the rewrite follows (~12–20 s on local Llama) |
+| Time to first useful view | 20–60 s per run on a cloud model | under 1 s for Sumo's verdict; the rewrite follows (about 1 s on Gemini 2.5 Flash) |
 | Moving parts | Durable workflow, hooks, streaming | Route handlers |
 | What it adds beyond Sumo | Its own verdict, company context, gated containment | Company context, gated containment, plain English |
 
-## Run it locally
+## Configuration (Vercel and AWS)
 
-Requires Node 22+ and access to the Sumo trial org and the AWS account where `soc-enrichment` and `soc-response` are deployed (see soc-agent-vercel's `aws/template.yaml`).
-
-```bash
-npm install
-cp .env.example .env.local   # then fill in the values
-npm run dev                  # http://localhost:3002
-```
-
-It runs on port **3002**, so it can sit alongside soc-agent-vercel on port 3100. Port 3001 was already taken on the dev machine.
-
-### The plain-English model
-
-`EXPLAIN_PROVIDER` picks the model:
-
-- `local` (default): [Ollama](https://ollama.com) on this machine, e.g. `LOCAL_MODEL_ID=llama3.1:8b`. Used for building and testing.
-- `bedrock`: Claude on Amazon Bedrock through the same AWS profile. Set `BEDROCK_MODEL_ID` to a model your account has access to (request it in the Bedrock console under Model access, us-east-1).
-- `gateway`: Vercel AI Gateway with `AI_GATEWAY_API_KEY`. `GATEWAY_MODEL` (default `anthropic/claude-haiku-5.5`) and `GATEWAY_PROVIDER_ORDER` (default `anthropic,bedrock`) match the agent backend, so the summary and the chat use the same model. The AI Gateway free tier has no Claude models: use `GATEWAY_MODEL=google/gemini-2.5-flash` with an empty `GATEWAY_PROVIDER_ORDER`. Free-tier requests are also rate-limited per model, which would distort concurrency tests.
-
-To switch to Bedrock, set those two values and restart. The Bedrock path is written but not yet tested, because the account doesn't have Claude access yet.
-
-## Running hosted (AWS or Vercel)
-
-SOC Buddy is built for one analyst's laptop. A hosted deployment turns off what only works there. With none of these set, local behaviour is unchanged.
+The same code runs on both platforms; these settings differ per deployment.
 
 | Variable | App or agent | Hosted value | What it does |
 |---|---|---|---|
 | `SOC_HOSTED` | app | `1` | Hides the per-process "model calls today" counter (wrong across several instances) |
 | `AUTH0_*`, `APP_BASE_URL` | app | see [Sign-in](#sign-in) | Required: with `SOC_HOSTED=1` and no Auth0, every route returns 500 rather than run open |
 | `SOC_READ_ONLY` | app | unset (kill switch) | `1` turns off containment and Sumo comments for everyone: the routes return 403 and the UI hides them. `soc-enrichment` (read-only) still runs |
-| `EXPLAIN_PROVIDER` | app | `gateway` | Hosted model instead of Ollama on this machine |
+| `EXPLAIN_PROVIDER` | app | `gateway` | Vercel AI Gateway for the summary |
 | `MODEL_PROVIDER` | agent | `gateway` | Same, for the agent |
-| `AI_GATEWAY_API_KEY`, `GATEWAY_MODEL` | both | same values in both | One model for the summary and the chat |
+| `GATEWAY_MODEL`, `GATEWAY_PROVIDER_ORDER` | both | same values in both | One model for the summary and the chat (today `google/gemini-2.5-flash`) |
+| `AI_GATEWAY_API_KEY` | both | unset on Vercel (OIDC); set on AWS | Gateway authentication |
+| `AWS_ROLE_ARN` | app | Vercel only | IAM role the Vercel OIDC token is exchanged for |
 | `AUDIT_SINK` | agent | `stdout` | Audit events go to the platform logs instead of `data/audit.jsonl` |
-| `HOST` | agent | `0.0.0.0` | The agent listens beyond localhost |
+| `HOST` | agent | `0.0.0.0` | The agent accepts outside connections |
 | `AGENT_BACKEND_URL` / `APP_URL` | app / agent | the deployed URLs | How the app and the agent find each other |
 
-AWS credentials: on AWS, the default credential chain picks up the function's IAM role with no change. On Vercel, the app needs OIDC federation to an IAM role (as in soc-agent-vercel's `lib/customer/aws.ts`).
+AWS credentials: on AWS, the default credential chain picks up the function's IAM role with no change. On Vercel, `lib/aws.ts` exchanges the function's OIDC token for short-lived credentials on `AWS_ROLE_ARN`, so no AWS keys are stored. The role trusts only this project and may invoke only the two Lambdas.
 
 ## Sign-in
 
@@ -97,10 +79,9 @@ Hosted SOC Buddy signs users in through **Auth0**; roles decide what they can ch
 - `proxy.ts` mounts `/auth/login`, `/auth/callback` and `/auth/logout`, sends pages without a session to sign-in and answers API calls with 401. It's an optimistic check; each route handler calls `requireUser()` (`lib/session.ts`) and `can()` (`lib/roles.ts`) again.
 - Containment records the responder's email as `requestedBy` in `soc-response`, and the audit comment in Sumo names them. Comments end with "(by <email> via SOC Buddy)", since Sumo shows the API key as the author.
 - `/api/agent/*` is outside the proxy: the agent backend calls it with the service token. The agent sees the signed-in email in `x-soc-analyst`, so its audit log names the user.
-- **Laptop without Auth0** (`AUTH0_DOMAIN` unset, `SOC_HOSTED` unset): the old silent session for the local analyst, with both roles.
 
 Auth0 setup (dashboard):
-1. Create a **Regular Web Application**. Allowed Callback URLs: `http://localhost:3002/auth/callback` plus each deployed URL's `/auth/callback`. Allowed Logout URLs: the same origins.
+1. Create a **Regular Web Application**. Allowed Callback URLs: each deployed URL's `/auth/callback`. Allowed Logout URLs: the same origins.
 2. Under User Management, create roles `analyst` and `responder`, and two database users (one per role) for reviewers.
 3. Add a **Post-Login Action** that puts the roles in the ID token:
    ```js
@@ -108,7 +89,7 @@ Auth0 setup (dashboard):
      api.idToken.setCustomClaim("https://soc-buddy/roles", event.authorization?.roles ?? []);
    };
    ```
-4. Set `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_SECRET` (`openssl rand -hex 32`) and `APP_BASE_URL` in `.env.local` or the platform's environment.
+4. Set `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_SECRET` (`openssl rand -hex 32`) and `APP_BASE_URL` in the platform's environment.
 
 Passwordless email (a one-time code instead of a password):
 1. **Authentication → Passwordless → Email**: keep the Code type, turn on **Disable Sign Ups**, save, and turn SOC Buddy on in its **Applications** tab.
@@ -127,7 +108,7 @@ Load tests sign in once as the analyst user and reuse that session cookie; they 
 - `lib/auth0.ts`, `lib/roles.ts`, `proxy.ts`: sign-in, roles and the sign-in gate.
 - `lib/glossary.ts`: the jargon decoder's terms and MITRE names.
 - `app/api/**`: thin route handlers. Secrets stay on the server.
-- `app/queue.tsx`, `app/flyout.tsx`: the console: a minimal take on soc-agent-vercel's design option A.
+- `app/queue.tsx`, `app/flyout.tsx`: the console: a dense queue with a flyout for one Insight.
 
 ## Future enhancements
 

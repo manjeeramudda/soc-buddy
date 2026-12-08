@@ -145,7 +145,7 @@ sequenceDiagram
 
 ## Design choices in this flow
 
-- **Sumo does the analysis.** SOC Buddy reads Sumo's AI triage instead of running its own investigation (compare with soc-agent-vercel's ~7 model calls per alert). The only model call rewrites Sumo's own conclusions. It's cached per triage, shared when two requests arrive at once, and falls back to Sumo's summary if the model is down.
+- **Sumo does the analysis.** SOC Buddy reads Sumo's AI triage instead of running its own investigation (a re-investigating agent makes ~7 model calls per alert). The only model call rewrites Sumo's own conclusions. It's cached per triage, shared when two requests arrive at once, and falls back to Sumo's summary if the model is down.
 - **No model chooses an action.** `lib/actions.ts` maps the entity type to the allowed actions, and only when Sumo says MALICIOUS or SUSPICIOUS. The server checks this again before invoking `soc-response`.
 - **Safe to click twice.** The idempotency key is per Insight, action and target, and DynamoDB only accepts its first write. A repeat returns the original action and changes nothing.
 - **Every action is recorded in Sumo.** Each containment writes an audit comment on the Insight with the action ID.
@@ -155,7 +155,6 @@ sequenceDiagram
 ## Not in the current flow
 
 - **Bedrock:** wired as `EXPLAIN_PROVIDER=bedrock`, waiting on Claude model access in the AWS account.
-- **Deployment:** this runs locally. Hosting it would replace the local AWS profile with short-lived credentials (for example Vercel OIDC to an IAM role, as in soc-agent-vercel) and put a sign-in in front of the UI.
 
 ## Hosted demo vs production
 

@@ -1,4 +1,4 @@
-/** Small shared UI pieces, in the style of soc-agent-vercel's design option A. */
+/** Small shared UI pieces for the console. */
 import { useId } from "react";
 import { decode } from "@/lib/glossary";
 import type { Verdict } from "@/lib/sumo";

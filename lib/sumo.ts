@@ -7,8 +7,7 @@
  *  - GET /insights/{id}/triage  Sumo's AI SOC Analyst verdict and key evidence
  *  - GET/POST /insights/{id}/comments  the only write SOC Buddy makes to Sumo
  *
- * Adapted from soc-agent-vercel/lib/customer/sumo.ts, without the Workflow
- * SDK retry types: every call here is one request/response from a route
+ * No Workflow SDK retry types: every call here is one request/response from a route
  * handler, so errors carry an HTTP status and the route returns it.
  *
  * Reads are cached ("use cache: remote") for a short time, shared by every user: they
