@@ -32,6 +32,12 @@ export const config = {
   /** "file" appends to auditFile (laptop). "stdout" prints each event, for hosted runtimes with no durable disk. */
   auditSink: (process.env.AUDIT_SINK === "stdout" ? "stdout" : "file") as "file" | "stdout",
   maxSteps: Number(process.env.AGENT_MAX_STEPS ?? 8),
+  /**
+   * Whether trace spans carry prompts, tool results and answers (alert data,
+   * usernames, IPs). On by default so a flagged turn can be read in its trace;
+   * TRACE_CONTENT=off keeps only timings, tokens, IDs and guardrail flags.
+   */
+  traceContent: (process.env.TRACE_CONTENT ?? "on").toLowerCase() !== "off",
 };
 
 export const modelLabel = () =>

@@ -14,7 +14,7 @@ import { config } from "./config.ts";
 
 export type AuditEvent = {
   ts: string;
-  type: "chat_start" | "tool_call" | "chat_end" | "chat_error";
+  type: "chat_start" | "tool_call" | "chat_end" | "chat_error" | "guardrail";
   analyst: string;
   chatId: string;
   /** The Insight the conversation was scoped to, if any. */

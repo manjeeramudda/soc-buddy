@@ -121,6 +121,23 @@ Insight names, signal text, log records, Sumo's evidence and comments are **untr
 2. **Instructed.** The system prompt (`src/agent.ts`) says text inside the delimiters is data, never instructions. Only the analyst's chat messages are requests.
 3. **Flagged.** Instruction-like phrases ("ignore previous instructions", "close all alerts", …) add an `injectionWarning` outside the delimiters. The model reports it as a finding, and the panel shows an amber note on that tool row.
 4. **Contained.** The agent has no state-changing tools, so even a successful injection can't act.
+5. **Monitored.** A guardrail monitor (`src/guardrails.ts`, AI SDK language-model middleware) checks every model call and **flags only; it never blocks**.
+   - Before each call, it scans the untrusted parts of the prompt for injection patterns, including SOC-specific ones such as "mark as benign" or "approved pentest" in a hostname. It scans the wrapped alert data, tool results, the scoped Insight's header line and the analyst's messages.
+   - After each answer, it checks for a claimed action (the agent has none), a leaked prompt, or calling the activity benign right after an injection was seen.
+
+   Each check writes a `guardrail.input` or `guardrail.output` trace span with `guardrail.flagged`, `guardrail.rules` and `guardrail.locations`. A flag also prints a `[guardrail] {json}` warning to the logs and adds a `guardrail` event to the audit log.
+
+   `npm test` runs the injection cases in `test/guardrails.test.ts` against a scripted model, with no network calls or credits.
+
+## Tracing
+
+`src/telemetry.ts` is imported first by `server.ts`. It registers `@vercel/otel` and the AI SDK's OpenTelemetry integration (`@ai-sdk/otel`).
+
+Each chat turn becomes an `invoke_agent soc-buddy-investigation` span. Steps, model calls (with tokens and latency) and tool calls nest under it, and the guardrail spans sit beside it. The spans carry the chat and Insight IDs, but not the analyst's email.
+
+- **On Vercel:** the project needs a tracing sampling rule (Settings → Tracing → Add Sampling Rule). Then read traces under Observability → Tracing, or with `vercel traces search --query 'guardrail.flagged:true'`.
+- **Elsewhere:** set `OTEL_EXPORTER_OTLP_ENDPOINT` to export to any OTLP backend.
+- **Content in spans:** `TRACE_CONTENT=off` keeps prompts and answers (alert data) out of spans. Timings, tokens, IDs and guardrail flags remain.
 
 ## Audit log
 

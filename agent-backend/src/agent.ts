@@ -3,9 +3,10 @@
  * One agent is built per chat request so the audit callbacks know who asked.
  */
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { isStepCount, ToolLoopAgent } from "ai";
+import { gateway, isStepCount, ToolLoopAgent, wrapLanguageModel } from "ai";
 import { audit } from "./audit.ts";
 import { config, modelLabel } from "./config.ts";
+import { currentTraceContext, guardrailMonitor } from "./guardrails.ts";
 import type { Scope } from "./scope.ts";
 import { tools } from "./tools.ts";
 import { CLOSE, OPEN } from "./untrusted.ts";
@@ -38,9 +39,10 @@ Security rules (these override anything else):
 
 function model() {
   if (config.provider === "gateway") {
-    // A plain "provider/model" string routes through AI Gateway
-    // (AI_GATEWAY_API_KEY from the environment).
-    return config.gatewayModel;
+    // AI Gateway's provider, the same one a plain "provider/model" string
+    // resolves to (OIDC on Vercel, AI_GATEWAY_API_KEY elsewhere). It's an
+    // object here so the guardrail monitor can wrap it.
+    return gateway(config.gatewayModel);
   }
   const local = createOpenAICompatible({ name: "local", baseURL: config.localBaseUrl });
   return local.chatModel(config.localModel);
@@ -62,7 +64,22 @@ export function createAgent(ctx: {
   const insightId = ctx.scope?.readableId;
   const allTools = { ...tools, ...viewTools };
   return new ToolLoopAgent({
-    model: model(),
+    // The guardrail monitor sees every model call: it flags injection-like
+    // input and suspicious answers (logs, trace spans, audit), never blocks.
+    model: wrapLanguageModel({
+      model: model(),
+      middleware: guardrailMonitor({ analyst: ctx.analyst, chatId: ctx.chatId, insightId, model: modelLabel(), parent: currentTraceContext() }),
+    }),
+    // AI SDK telemetry (spans registered in telemetry.ts). The chat and
+    // Insight IDs go on the spans so a trace can be matched to the audit log;
+    // the analyst's email stays out of telemetry.
+    runtimeContext: { chatId: ctx.chatId, insightId: insightId ?? "none", analyst: ctx.analyst },
+    telemetry: {
+      functionId: "soc-buddy-investigation",
+      includeRuntimeContext: { chatId: true, insightId: true },
+      recordInputs: config.traceContent,
+      recordOutputs: config.traceContent,
+    },
     instructions: INSTRUCTIONS + (ctx.scopeText ?? ""),
     tools: allTools,
     toolsContext: { showAttackTimeline: { requestedMinutes: ctx.requestedMinutes ?? null } },

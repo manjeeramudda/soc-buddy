@@ -8,8 +8,11 @@
  *
  * See README.md for the full contract.
  */
+// First: tracing must be registered before anything makes HTTP calls.
+import "./telemetry.ts";
 import { timingSafeEqual } from "node:crypto";
 import { serve } from "@hono/node-server";
+import { context, propagation } from "@opentelemetry/api";
 import { createAgentUIStreamResponse, safeValidateUIMessages, type UIMessage } from "ai";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -26,6 +29,13 @@ const tokenOk = (header: string | undefined) => {
   const got = Buffer.from(header ?? "");
   return got.length === want.length && timingSafeEqual(got, want);
 };
+
+// Join the caller's trace when it sends one (a traceparent header), so the
+// agent's spans nest under the incoming request.
+app.use("*", async (c, next) => {
+  const parent = propagation.extract(context.active(), Object.fromEntries(c.req.raw.headers));
+  return context.with(parent, next);
+});
 
 app.get("/health", (c) => c.json({ ok: true, model: modelLabel(), provider: config.provider }));
 

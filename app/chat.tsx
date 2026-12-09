@@ -664,6 +664,11 @@ function AuditLog({ thread }: { thread: Thread }) {
                 )}
                 {e.type === "chat_end" && "Answer finished"}
                 {e.type === "chat_error" && <span className="text-red-300">Failed: {e.error}</span>}
+                {e.type === "guardrail" && (
+                  <span className="text-amber-300">
+                    Guardrail flagged: {Array.isArray(e.output) ? e.output.join("; ") : String(e.output)}
+                  </span>
+                )}
               </p>
             )}
           </li>
